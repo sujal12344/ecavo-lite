@@ -3,11 +3,54 @@
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import logging
 import os
+import shutil
+import subprocess
+import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import List, Optional
+
+
+def _ensure_venv_and_deps() -> None:
+    """Auto-creates/repairs .venv, installs missing requirements, and re-launches inside .venv if run with global python."""
+    if os.getenv("ECAVO_SKIP_VENV") == "1" or os.getenv("ECAVO_NO_AUTOSTART") == "1":
+        return
+
+    base_dir = Path(__file__).resolve().parent
+    venv_dir = base_dir / ".venv"
+    is_win = os.name == "nt"
+    venv_py = venv_dir / ("Scripts/python.exe" if is_win else "bin/python")
+    venv_pip = venv_dir / ("Scripts/pip.exe" if is_win else "bin/pip")
+    req_file = base_dir / "requirements.txt"
+
+    in_venv = (sys.prefix != sys.base_prefix)
+    if not in_venv:
+        if venv_dir.exists() and (not venv_py.exists() or not venv_pip.exists()):
+            print("[Ecavo Lite] Cleaning broken .venv...")
+            shutil.rmtree(venv_dir, ignore_errors=True)
+        if not venv_py.exists():
+            print("[Ecavo Lite] Creating .venv...")
+            subprocess.check_call([sys.executable, "-m", "venv", str(venv_dir)])
+
+        check_cmd = "import cv2, fastapi, uvicorn, ultralytics, onnxruntime, numpy, pydantic, lap"
+        if subprocess.call([str(venv_py), "-c", check_cmd], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) != 0:
+            print("[Ecavo Lite] Installing missing packages from requirements.txt...")
+            subprocess.check_call([str(venv_pip), "install", "-r", str(req_file)])
+
+        if Path(sys.argv[0]).resolve() == Path(__file__).resolve():
+            rc = subprocess.call([str(venv_py), str(Path(__file__).resolve()), *sys.argv[1:]])
+            sys.exit(rc)
+    else:
+        required = ("cv2", "fastapi", "uvicorn", "ultralytics", "onnxruntime", "numpy", "pydantic", "lap")
+        if any(importlib.util.find_spec(m) is None for m in required):
+            print("[Ecavo Lite] Installing missing packages into .venv...")
+            subprocess.check_call([sys.executable, "-m", "pip", "install", "-r", str(req_file)])
+
+
+_ensure_venv_and_deps()
 
 import cv2
 import numpy as np
