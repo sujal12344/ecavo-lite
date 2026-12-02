@@ -1,0 +1,249 @@
+"""Single-process FastAPI server for Ecavo Lite (1 Camera: PPE Kit + Face Recognition)."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import List, Optional
+
+import cv2
+import numpy as np
+from fastapi import Body, FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi.responses import FileResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+import db
+from config import ALL_PPE_CLASSES, BASE_DIR, SNAPSHOT_DIR, build_rtsp_url, load_config, save_config
+from engines import SingleCameraWorker
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+logger = logging.getLogger("ecavo_lite")
+
+worker: Optional[SingleCameraWorker] = None
+
+
+def _get_worker() -> SingleCameraWorker:
+    if worker is None:
+        raise HTTPException(status_code=503, detail="AI worker not initialized")
+    return worker
+
+
+def _masked_rtsp_display(cfg: dict) -> str:
+    url = build_rtsp_url(cfg)
+    if "@" in url and "://" in url:
+        proto, rest = url.split("://", 1)
+        creds, host = rest.split("@", 1)
+        if ":" in creds:
+            user = creds.split(":", 1)[0]
+            return f"{proto}://{user}:***@{host}"
+    return url
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    global worker
+    db.init_db()
+    if os.getenv("ECAVO_NO_AUTOSTART") != "1":
+        cfg = load_config()
+        worker = SingleCameraWorker(cfg)
+        worker.start()
+        logger.info(f"Ecavo Lite started for camera {cfg.get('camera_ip')} ({_masked_rtsp_display(cfg)})")
+    try:
+        yield
+    finally:
+        if worker is not None:
+            worker.stop()
+
+
+app = FastAPI(title="Ecavo Lite - PPE & Face AI", version="1.0.0", lifespan=lifespan)
+
+SNAPSHOT_DIR.mkdir(parents=True, exist_ok=True)
+STATIC_DIR = BASE_DIR / "static"
+STATIC_DIR.mkdir(parents=True, exist_ok=True)
+app.mount("/snapshots", StaticFiles(directory=str(SNAPSHOT_DIR)), name="snapshots")
+
+
+class ConfigUpdate(BaseModel):
+    camera_name: Optional[str] = None
+    camera_ip: Optional[str] = None
+    rtsp_port: Optional[int] = None
+    rtsp_username: Optional[str] = None
+    rtsp_password: Optional[str] = None
+    rtsp_path: Optional[str] = None
+    rtsp_url_override: Optional[str] = None
+    ppe_enabled: Optional[bool] = None
+    face_enabled: Optional[bool] = None
+    required_ppe_items: Optional[List[str]] = None
+    ai_fps: Optional[float] = None
+
+
+@app.get("/")
+def serve_ui():
+    index_path = STATIC_DIR / "index.html"
+    if not index_path.exists():
+        raise HTTPException(status_code=404, detail="UI missing")
+    return FileResponse(str(index_path))
+
+
+@app.get("/api/health")
+def health():
+    w = worker
+    return {
+        "status": "ok",
+        "camera_status": w.status if w else "stopped",
+        "read_fps": w.read_fps if w else 0.0,
+        "ai_fps": w.ai_fps if w else 0.0,
+        "device": w.device if w else "cpu",
+        "enrolled_count": len(db.list_enrolled_faces()),
+        "active_boxes": len(w.cached_boxes) if w else 0,
+    }
+
+
+@app.get("/api/config")
+def get_config():
+    cfg = load_config()
+    return {
+        **cfg,
+        "rtsp_password": "******" if cfg.get("rtsp_password") else "",
+        "rtsp_url_display": _masked_rtsp_display(cfg),
+        "all_ppe_classes": ALL_PPE_CLASSES,
+    }
+
+
+@app.post("/api/config")
+def update_config(payload: ConfigUpdate):
+    cur = load_config()
+    updates = payload.model_dump(exclude_unset=True)
+    # Do not overwrite stored password with masked placeholder
+    if updates.get("rtsp_password") == "******":
+        updates.pop("rtsp_password", None)
+    if "required_ppe_items" in updates and updates["required_ppe_items"] is not None:
+        updates["required_ppe_items"] = [i for i in updates["required_ppe_items"] if i in ALL_PPE_CLASSES]
+    cur.update(updates)
+    saved = save_config(cur)
+    if worker is not None:
+        worker.update_config(saved)
+    return {
+        **saved,
+        "rtsp_password": "******" if saved.get("rtsp_password") else "",
+        "rtsp_url_display": _masked_rtsp_display(saved),
+    }
+
+
+@app.get("/api/stream/mjpeg")
+async def stream_mjpeg():
+    w = _get_worker()
+
+    async def gen():
+        last_bytes = None
+        while True:
+            jpg = w.latest_jpeg
+            if jpg and jpg is not last_bytes:
+                last_bytes = jpg
+                yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + jpg + b"\r\n"
+            await asyncio.sleep(0.06)
+
+    return StreamingResponse(gen(), media_type="multipart/x-mixed-replace; boundary=frame")
+
+
+@app.get("/api/stream/snapshot")
+def stream_snapshot():
+    w = _get_worker()
+    if not w.latest_jpeg:
+        raise HTTPException(status_code=503, detail="No frame available yet")
+    return Response(content=w.latest_jpeg, media_type="image/jpeg")
+
+
+# ---------------------------------------------------------------------------
+# Face Recognition & Enrollment
+# ---------------------------------------------------------------------------
+@app.get("/api/faces")
+def get_faces():
+    return db.list_enrolled_faces(include_embeddings=False)
+
+
+@app.post("/api/faces/enroll")
+async def enroll_face(
+    name: str = Form(...),
+    role: str = Form("employee"),
+    department: str = Form(""),
+    use_live_frame: bool = Form(False),
+    photo: Optional[UploadFile] = File(None),
+):
+    w = _get_worker()
+    img: Optional[np.ndarray] = None
+    if use_live_frame:
+        with w._frame_lock:
+            img = None if w.latest_frame is None else w.latest_frame.copy()
+        if img is None:
+            raise HTTPException(status_code=400, detail="Camera has no live frame yet")
+    elif photo is not None:
+        raw = await photo.read()
+        arr = np.frombuffer(raw, np.uint8)
+        img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+    else:
+        raise HTTPException(status_code=400, detail="Provide a photo file or set use_live_frame=true")
+
+    if img is None or img.size == 0:
+        raise HTTPException(status_code=400, detail="Invalid image")
+
+    extracted = w.face_engine.extract_embedding_from_image(img)
+    if extracted is None:
+        raise HTTPException(status_code=422, detail="No clear face detected in the image")
+    embedding, crop = extracted
+    rec = db.add_enrolled_face(name=name, role=role, department=department, embedding=embedding, thumbnail_frame=crop)
+    w.reload_gallery()
+    return rec
+
+
+@app.delete("/api/faces/{face_id}")
+def remove_face(face_id: str):
+    if not db.delete_enrolled_face(face_id):
+        raise HTTPException(status_code=404, detail="Face not found")
+    if worker is not None:
+        worker.reload_gallery()
+    return {"deleted": face_id}
+
+
+@app.get("/api/faces/events")
+def get_face_events(limit: int = Query(100, ge=1, le=500)):
+    return db.list_face_events(limit=limit)
+
+
+# ---------------------------------------------------------------------------
+# Alerts (PPE Violations + Unauthorized Persons + Blacklist)
+# ---------------------------------------------------------------------------
+@app.get("/api/alerts")
+def get_alerts(alert_type: Optional[str] = Query(None), limit: int = Query(100, ge=1, le=500)):
+    return db.list_alerts(alert_type=alert_type, limit=limit)
+
+
+@app.post("/api/alerts/{alert_id}/ack")
+def ack_alert(alert_id: str):
+    if not db.acknowledge_alert(alert_id):
+        raise HTTPException(status_code=404, detail="Alert not found")
+    return {"acknowledged": alert_id}
+
+
+@app.delete("/api/alerts/flush")
+def flush_all_alerts():
+    deleted = db.flush_alerts()
+    return {"deleted_count": deleted}
+
+
+@app.delete("/api/alerts/{alert_id}")
+def delete_single_alert(alert_id: str):
+    if not db.delete_alert(alert_id):
+        raise HTTPException(status_code=404, detail="Alert not found")
+    return {"deleted": alert_id}
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    port = int(os.getenv("PORT", "8000"))
+    uvicorn.run("app:app", host="0.0.0.0", port=port, reload=False)

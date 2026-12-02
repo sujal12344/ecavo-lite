@@ -1,0 +1,93 @@
+"""Bare-minimum configuration for Ecavo Lite (1 Camera: PPE Kit + Face Recognition)."""
+
+import json
+import os
+from pathlib import Path
+from typing import Any, Dict
+
+BASE_DIR = Path(__file__).resolve().parent
+DATA_DIR = BASE_DIR / "data"
+SNAPSHOT_DIR = DATA_DIR / "snapshots"
+DB_PATH = DATA_DIR / "ecavo_lite.db"
+CONFIG_PATH = DATA_DIR / "config.json"
+
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+SNAPSHOT_DIR.mkdir(parents=True, exist_ok=True)
+
+MODELS_DIR = BASE_DIR / "models"
+
+
+def resolve_model_path(filename: str) -> str:
+    return str(MODELS_DIR / filename)
+
+
+# Calibrated Vision Thresholds
+PERSON_DETECTION_CONFIDENCE = 0.55
+PERSON_TRACK_CONF = 0.28
+NMS_IOU_THRESHOLD = 0.60
+
+PPE_DETECTION_CONFIDENCE = 0.42
+PPE_VIOLATION_CONFIRM_STREAK = 4
+PPE_ALERT_COOLDOWN_SECONDS = 60.0
+
+FACE_DETECTION_CONFIDENCE = 0.45
+FACE_MATCH_THRESHOLD = 0.52
+FACE_ALERT_COOLDOWN_SECONDS = 120.0
+
+ALL_PPE_CLASSES = ["helmet", "vest", "goggles", "mask", "gloves", "safety_shoe"]
+
+DEFAULT_CONFIG: Dict[str, Any] = {
+    "camera_id": "CAM-01",
+    "camera_name": "Ecavo Gate Camera (192.168.2.34)",
+    "camera_ip": "192.168.2.34",
+    "rtsp_port": 554,
+    "rtsp_username": "admin",
+    "rtsp_password": "",
+    "rtsp_path": "/cam/realmonitor?channel=1&subtype=0",
+    "rtsp_url_override": "",
+    "ppe_enabled": True,
+    "face_enabled": True,
+    "required_ppe_items": ["helmet", "vest", "goggles", "mask", "gloves", "safety_shoe"],
+    "ai_fps": 6.0,
+}
+
+
+def build_rtsp_url(cfg: Dict[str, Any]) -> str:
+    override = str(cfg.get("rtsp_url_override") or "").strip()
+    if override:
+        return override
+    ip = str(cfg.get("camera_ip") or "192.168.2.34").strip()
+    port = int(cfg.get("rtsp_port") or 554)
+    user = str(cfg.get("rtsp_username") or "").strip()
+    pwd = str(cfg.get("rtsp_password") or "").strip()
+    path = str(cfg.get("rtsp_path") or "/cam/realmonitor?channel=1&subtype=0").strip()
+    if not path.startswith("/"):
+        path = "/" + path
+    if user and pwd:
+        return f"rtsp://{user}:{pwd}@{ip}:{port}{path}"
+    if user:
+        return f"rtsp://{user}@{ip}:{port}{path}"
+    return f"rtsp://{ip}:{port}{path}"
+
+
+def load_config() -> Dict[str, Any]:
+    cfg = dict(DEFAULT_CONFIG)
+    if CONFIG_PATH.exists():
+        try:
+            saved = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+            if isinstance(saved, dict):
+                cfg.update(saved)
+        except Exception:
+            pass
+    # Allow optional env override on first boot
+    env_rtsp = os.getenv("ECAVO_RTSP_URL", "").strip()
+    if env_rtsp and not cfg.get("rtsp_url_override"):
+        cfg["rtsp_url_override"] = env_rtsp
+    return cfg
+
+
+def save_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
+    merged = dict(DEFAULT_CONFIG)
+    merged.update(cfg)
+    CONFIG_PATH.write_text(json.dumps(merged, indent=2), encoding="utf-8")
+    return merged
