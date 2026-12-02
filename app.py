@@ -71,7 +71,8 @@ def _ensure_windows_torch_runtime() -> None:
         rc = subprocess.call([str(installer_path), "/install", "/passive", "/norestart"])
         if rc not in (0, 1638, 3010):
             raise RuntimeError(f"VC++ Redistributable installer exited with code {rc}")
-        print("[Ecavo Lite] VC++ runtime installed. Continuing startup...")
+        print("[Ecavo Lite] VC++ runtime installed. Restarting in a fresh process...")
+        sys.exit(subprocess.call([sys.executable, *sys.argv]))
 
 
 _ensure_windows_torch_runtime()
