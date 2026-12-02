@@ -264,13 +264,15 @@
       try {
         const res = await fetch('/api/health');
         const h = await res.json();
-        document.getElementById('cam-subtitle').textContent = `Camera: ${currentConfig.camera_ip || '192.168.2.34'} • Status: ${h.camera_status.toUpperCase()}`;
+        const errTxt = (h.camera_status !== 'online' && h.last_error) ? ` — ${h.last_error}` : '';
+        document.getElementById('cam-subtitle').textContent = `Camera: ${currentConfig.camera_ip || '192.168.2.34'} • Status: ${h.camera_status.toUpperCase()}${errTxt}`;
         document.getElementById('live-fps').textContent = `FPS: ${h.read_fps} | AI: ${h.ai_fps}`;
         document.getElementById('stat-enrolled').textContent = h.enrolled_count;
         document.getElementById('stat-boxes').textContent = h.active_boxes;
         document.getElementById('stat-device').textContent = (h.device || 'cpu').toUpperCase();
         const dot = document.getElementById('status-dot');
-        dot.className = `w-3 h-3 rounded-full ${h.camera_status === 'online' ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'}`;
+        const dotColor = h.camera_status === 'online' ? 'bg-emerald-400 animate-pulse' : (h.camera_status === 'offline' ? 'bg-rose-500' : 'bg-amber-400');
+        dot.className = `w-3 h-3 rounded-full ${dotColor}`;
       } catch {}
     }
 

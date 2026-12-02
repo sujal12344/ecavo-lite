@@ -192,6 +192,7 @@ def health():
     return {
         "status": "ok",
         "camera_status": w.status if w else "stopped",
+        "last_error": getattr(w, "last_error", "") if w else "",
         "read_fps": w.read_fps if w else 0.0,
         "ai_fps": w.ai_fps if w else 0.0,
         "device": w.device if w else "cpu",

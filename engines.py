@@ -5,8 +5,10 @@ from __future__ import annotations
 import logging
 import math
 import os
+import socket
 import threading
 import time
+import urllib.parse
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -528,6 +530,7 @@ class SingleCameraWorker:
         self.tracker = self._new_tracker()
         self.is_running = False
         self.status = "connecting"
+        self.last_error = ""
         self.read_fps = 0.0
         self.ai_fps = 0.0
         self.latest_frame: Optional[np.ndarray] = None
@@ -592,16 +595,44 @@ class SingleCameraWorker:
         self.is_running = False
         self._restart_cap.set()
 
+    @staticmethod
+    def _probe_tcp(ip: str, port: int, timeout: float = 2.5) -> Tuple[bool, str]:
+        try:
+            with socket.create_connection((ip, port), timeout=timeout):
+                return True, ""
+        except socket.timeout:
+            return False, f"TCP timeout: {ip}:{port} unreachable (check IP, Wi-Fi, or camera power)"
+        except ConnectionRefusedError:
+            return False, f"Connection refused on {ip}:{port} (RTSP disabled or wrong port)"
+        except OSError as exc:
+            return False, f"Network unreachable to {ip}:{port} ({exc.strerror or exc})"
+
     def _open_capture(self) -> Optional[cv2.VideoCapture]:
         src_str = build_rtsp_url(self.cfg)
         src: Any = int(src_str) if src_str.isdigit() else src_str
+        if isinstance(src, str) and src.startswith("rtsp"):
+            parsed = urllib.parse.urlsplit(src)
+            host = parsed.hostname or str(self.cfg.get("camera_ip") or "192.168.2.34")
+            port = int(parsed.port or self.cfg.get("rtsp_port") or 554)
+            ok_tcp, tcp_err = self._probe_tcp(host, port, timeout=2.5)
+            if not ok_tcp:
+                self.last_error = tcp_err
+                logger.warning(tcp_err)
+                return None
+
         os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] = "rtsp_transport;tcp|fflags;nobuffer|flags;low_delay|stimeout;5000000"
         cap = cv2.VideoCapture(src, cv2.CAP_FFMPEG) if isinstance(src, str) and src.startswith("rtsp") else cv2.VideoCapture(src)
         if cap is not None and cap.isOpened():
             cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+            self.last_error = ""
             return cap
         if cap is not None:
             cap.release()
+        if isinstance(src, str) and src.startswith("rtsp"):
+            self.last_error = "TCP reachable, but RTSP failed (check camera password, RTSP path, or stream limit)"
+        else:
+            self.last_error = f"Failed to open video source: {src_str}"
+        logger.warning(self.last_error)
         return None
 
     def _capture_loop(self) -> None:
@@ -616,10 +647,14 @@ class SingleCameraWorker:
 
             if cap is None:
                 self.status = "connecting"
-                self._emit_placeholder("Connecting to camera " + str(self.cfg.get("camera_ip", "192.168.2.34")) + "...")
+                if not self.last_error:
+                    self._emit_placeholder("Connecting to camera " + str(self.cfg.get("camera_ip", "192.168.2.34")) + "...")
                 cap = self._open_capture()
                 if cap is None:
-                    time.sleep(2.0)
+                    self.status = "offline"
+                    if self.last_error:
+                        self._emit_placeholder(self.last_error)
+                    time.sleep(3.0)
                     continue
                 self.status = "online"
 
@@ -628,7 +663,9 @@ class SingleCameraWorker:
                 cap.release()
                 cap = None
                 self.status = "offline"
-                time.sleep(1.0)
+                self.last_error = "RTSP stream dropped or timed out while reading frames"
+                self._emit_placeholder(self.last_error)
+                time.sleep(1.5)
                 continue
 
             self.status = "online"
@@ -646,9 +683,24 @@ class SingleCameraWorker:
     def _emit_placeholder(self, msg: str) -> None:
         canvas = np.zeros((540, 960, 3), dtype=np.uint8)
         canvas[:] = (22, 26, 35)
-        cv2.putText(canvas, "ECAVO LITE - SINGLE CAMERA AI", (40, 230), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (56, 189, 248), 2, cv2.LINE_AA)
-        cv2.putText(canvas, msg, (40, 280), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (226, 232, 240), 1, cv2.LINE_AA)
-        cv2.putText(canvas, f"Target IP: {self.cfg.get('camera_ip', '192.168.2.34')}", (40, 325), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (148, 163, 184), 1, cv2.LINE_AA)
+        cv2.putText(canvas, "ECAVO LITE - SINGLE CAMERA AI", (40, 210), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (56, 189, 248), 2, cv2.LINE_AA)
+        words = str(msg).split()
+        lines: List[str] = []
+        cur = ""
+        for w in words:
+            cand = f"{cur} {w}".strip()
+            if len(cand) > 62 and cur:
+                lines.append(cur)
+                cur = w
+            else:
+                cur = cand
+        if cur:
+            lines.append(cur)
+        y = 260
+        for line in lines[:3]:
+            cv2.putText(canvas, line, (40, y), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (226, 232, 240), 1, cv2.LINE_AA)
+            y += 32
+        cv2.putText(canvas, f"Target IP: {self.cfg.get('camera_ip', '192.168.2.34')}", (40, y + 18), cv2.FONT_HERSHEY_SIMPLEX, 0.58, (148, 163, 184), 1, cv2.LINE_AA)
         ok, buf = cv2.imencode(".jpg", canvas, [cv2.IMWRITE_JPEG_QUALITY, 75])
         if ok:
             self.latest_jpeg = buf.tobytes()
