@@ -52,6 +52,30 @@ def _ensure_venv_and_deps() -> None:
 
 _ensure_venv_and_deps()
 
+
+def _ensure_windows_torch_runtime() -> None:
+    """Auto-installs Microsoft VC++ Redistributable (x64) if Windows PyTorch fails loading shm.dll."""
+    if os.name != "nt" or os.getenv("ECAVO_NO_AUTOSTART") == "1":
+        return
+    try:
+        import torch  # noqa: F401
+    except OSError as exc:
+        if "shm.dll" not in str(exc) and "126" not in str(exc):
+            raise
+        import tempfile
+        import urllib.request
+
+        print("[Ecavo Lite] Missing Windows VC++ runtime for PyTorch (shm.dll). Downloading & installing...")
+        installer_path = Path(tempfile.gettempdir()) / "vc_redist.x64.exe"
+        urllib.request.urlretrieve("https://aka.ms/vs/17/release/vc_redist.x64.exe", str(installer_path))
+        rc = subprocess.call([str(installer_path), "/install", "/passive", "/norestart"])
+        if rc not in (0, 1638, 3010):
+            raise RuntimeError(f"VC++ Redistributable installer exited with code {rc}")
+        print("[Ecavo Lite] VC++ runtime installed. Continuing startup...")
+
+
+_ensure_windows_torch_runtime()
+
 import cv2
 import numpy as np
 from fastapi import Body, FastAPI, File, Form, HTTPException, Query, UploadFile
