@@ -43,7 +43,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "camera_ip": "192.168.2.34",
     "rtsp_port": 554,
     "rtsp_username": "admin",
-    "rtsp_password": "Ecavo@123",
+    "rtsp_password": "Admin@123",
     "rtsp_path": "/cam/realmonitor?channel=1&subtype=0",
     "rtsp_url_override": "",
     "ppe_enabled": True,
@@ -81,6 +81,8 @@ def load_config() -> Dict[str, Any]:
             saved = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
             if isinstance(saved, dict):
                 cfg.update(saved)
+                if saved.get("rtsp_password") in ("", "Ecavo@123"):
+                    cfg["rtsp_password"] = DEFAULT_CONFIG["rtsp_password"]
         except Exception:
             pass
     # Allow optional env override on first boot

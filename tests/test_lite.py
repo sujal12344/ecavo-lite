@@ -38,9 +38,9 @@ class EcavoLiteTests(unittest.TestCase):
         cfg = config.load_config()
         self.assertEqual(cfg["camera_ip"], "192.168.2.34")
         self.assertEqual(cfg["rtsp_username"], "admin")
-        self.assertEqual(cfg["rtsp_password"], "Ecavo@123")
+        self.assertEqual(cfg["rtsp_password"], "Admin@123")
         default_url = config.build_rtsp_url(cfg)
-        self.assertEqual(default_url, "rtsp://admin:Ecavo%40123@192.168.2.34:554/cam/realmonitor?channel=1&subtype=0")
+        self.assertEqual(default_url, "rtsp://admin:Admin%40123@192.168.2.34:554/cam/realmonitor?channel=1&subtype=0")
         url = config.build_rtsp_url({**cfg, "rtsp_username": "admin", "rtsp_password": "secret"})
         self.assertEqual(url, "rtsp://admin:secret@192.168.2.34:554/cam/realmonitor?channel=1&subtype=0")
 
