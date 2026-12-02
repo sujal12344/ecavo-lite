@@ -2,6 +2,7 @@
 
 import json
 import os
+import urllib.parse
 from pathlib import Path
 from typing import Any, Dict
 
@@ -42,7 +43,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "camera_ip": "192.168.2.34",
     "rtsp_port": 554,
     "rtsp_username": "admin",
-    "rtsp_password": "",
+    "rtsp_password": "Ecavo@123",
     "rtsp_path": "/cam/realmonitor?channel=1&subtype=0",
     "rtsp_url_override": "",
     "ppe_enabled": True,
@@ -64,9 +65,12 @@ def build_rtsp_url(cfg: Dict[str, Any]) -> str:
     if not path.startswith("/"):
         path = "/" + path
     if user and pwd:
-        return f"rtsp://{user}:{pwd}@{ip}:{port}{path}"
+        enc_user = urllib.parse.quote(user, safe="")
+        enc_pwd = urllib.parse.quote(pwd, safe="")
+        return f"rtsp://{enc_user}:{enc_pwd}@{ip}:{port}{path}"
     if user:
-        return f"rtsp://{user}@{ip}:{port}{path}"
+        enc_user = urllib.parse.quote(user, safe="")
+        return f"rtsp://{enc_user}@{ip}:{port}{path}"
     return f"rtsp://{ip}:{port}{path}"
 
 
