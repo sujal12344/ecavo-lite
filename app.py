@@ -54,25 +54,54 @@ _ensure_venv_and_deps()
 
 
 def _ensure_windows_torch_runtime() -> None:
-    """Auto-installs Microsoft VC++ Redistributable (x64) if Windows PyTorch fails loading shm.dll."""
+    """Ensures torch DLLs and Microsoft VC++ Redistributable (x64) load cleanly on Windows without looping."""
     if os.name != "nt" or os.getenv("ECAVO_NO_AUTOSTART") == "1":
         return
+
+    # Ensure torch\lib is on Windows DLL search path before importing torch
+    torch_lib = Path(sys.prefix) / "Lib" / "site-packages" / "torch" / "lib"
+    if torch_lib.is_dir():
+        if hasattr(os, "add_dll_directory"):
+            try:
+                os.add_dll_directory(str(torch_lib))
+            except Exception:
+                pass
+        os.environ["PATH"] = str(torch_lib) + os.pathsep + os.environ.get("PATH", "")
+
     try:
         import torch  # noqa: F401
+        return
     except OSError as exc:
         if "shm.dll" not in str(exc) and "126" not in str(exc):
             raise
-        import tempfile
-        import urllib.request
 
-        print("[Ecavo Lite] Missing Windows VC++ runtime for PyTorch (shm.dll). Downloading & installing...")
-        installer_path = Path(tempfile.gettempdir()) / "vc_redist.x64.exe"
-        urllib.request.urlretrieve("https://aka.ms/vs/17/release/vc_redist.x64.exe", str(installer_path))
-        rc = subprocess.call([str(installer_path), "/install", "/passive", "/norestart"])
-        if rc not in (0, 1638, 3010):
-            raise RuntimeError(f"VC++ Redistributable installer exited with code {rc}")
-        print("[Ecavo Lite] VC++ runtime installed. Restarting in a fresh process...")
-        sys.exit(subprocess.call([sys.executable, *sys.argv]))
+        env = os.environ.copy()
+        if env.get("ECAVO_VCREDIST_DONE") != "1":
+            import tempfile
+            import urllib.request
+
+            print("[Ecavo Lite] Missing Windows VC++ runtime for PyTorch (shm.dll). Downloading & installing...")
+            installer_path = Path(tempfile.gettempdir()) / "vc_redist.x64.exe"
+            urllib.request.urlretrieve("https://aka.ms/vs/17/release/vc_redist.x64.exe", str(installer_path))
+            rc = subprocess.call([str(installer_path), "/install", "/passive", "/norestart"])
+            if rc not in (0, 1638, 3010):
+                raise RuntimeError(f"VC++ Redistributable installer exited with code {rc}")
+            env["ECAVO_VCREDIST_DONE"] = "1"
+            print("[Ecavo Lite] VC++ runtime checked. Restarting in a fresh process...")
+            sys.exit(subprocess.call([sys.executable, *sys.argv], env=env))
+
+        # If VC++ was already installed/checked and torch still fails on shm.dll,
+        # install stable torch==2.5.1 + torchvision==0.20.1 on Python < 3.14 once.
+        if sys.version_info < (3, 14) and env.get("ECAVO_TORCH_PINNED") != "1":
+            print("[Ecavo Lite] Switching to stable PyTorch 2.5.1 for Windows compatibility...")
+            subprocess.check_call([sys.executable, "-m", "pip", "install", "torch==2.5.1", "torchvision==0.20.1"])
+            env["ECAVO_TORCH_PINNED"] = "1"
+            sys.exit(subprocess.call([sys.executable, *sys.argv], env=env))
+
+        raise RuntimeError(
+            "PyTorch failed to load shm.dll even after installing VC++ Redistributable. "
+            "Please reboot Windows once so the VC++ runtime finishes registering, then run run.bat again."
+        ) from exc
 
 
 _ensure_windows_torch_runtime()
