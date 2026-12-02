@@ -4,6 +4,6 @@ python-multipart>=0.0.9
 opencv-python-headless>=4.10.0
 ultralytics>=8.3.0
 onnxruntime>=1.18.0
-numpy>=1.26.4,<2.0
+numpy>=1.26.4
 pydantic>=2.7.0
 lap>=0.5.12
