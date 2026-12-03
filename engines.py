@@ -564,6 +564,8 @@ class SingleCameraWorker:
         self.is_running = False
         self.status = "connecting"
         self.last_error = ""
+        self.connected_password = ""
+        self.auth_note = ""
         self.read_fps = 0.0
         self.ai_fps = 0.0
         self.latest_frame: Optional[np.ndarray] = None
@@ -658,11 +660,38 @@ class SingleCameraWorker:
         if cap is not None and cap.isOpened():
             cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
             self.last_error = ""
+            if isinstance(src, str) and src.startswith("rtsp"):
+                pwd = str(self.cfg.get("rtsp_password") or "")
+                user = str(self.cfg.get("rtsp_username") or "admin")
+                self.connected_password = pwd
+                self.auth_note = f"Auth: {user} / {pwd}" if pwd else ""
             return cap
         if cap is not None:
             cap.release()
+
+        # Fallback password auto-probe for CP Plus / NVR when TCP is reachable
+        if isinstance(src, str) and src.startswith("rtsp") and not str(self.cfg.get("rtsp_url_override") or "").strip():
+            cur_pwd = str(self.cfg.get("rtsp_password") or "")
+            user = str(self.cfg.get("rtsp_username") or "admin")
+            for fb_pwd in ("Admin@123", "Ecavo@123"):
+                if fb_pwd == cur_pwd:
+                    continue
+                fb_cfg = {**self.cfg, "rtsp_password": fb_pwd}
+                fb_src = build_rtsp_url(fb_cfg)
+                fb_cap = cv2.VideoCapture(fb_src, cv2.CAP_FFMPEG)
+                if fb_cap is not None and fb_cap.isOpened():
+                    fb_cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+                    self.cfg["rtsp_password"] = fb_pwd
+                    self.last_error = ""
+                    self.connected_password = fb_pwd
+                    self.auth_note = f"Auth: {user} / {fb_pwd}"
+                    logger.info(f"[{self.camera_id}] Connected using fallback password ({user} / {fb_pwd})")
+                    return fb_cap
+                if fb_cap is not None:
+                    fb_cap.release()
+
         if isinstance(src, str) and src.startswith("rtsp"):
-            self.last_error = "TCP reachable, but RTSP failed (check camera password, RTSP path, or stream limit)"
+            self.last_error = "TCP reachable, but RTSP failed (tried Admin@123 & Ecavo@123; check RTSP path or stream limit)"
         else:
             self.last_error = f"Failed to open video source: {src_str}"
         logger.warning(self.last_error)

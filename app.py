@@ -249,6 +249,7 @@ def health(camera_id: Optional[str] = None):
             "rtsp_path": c.get("rtsp_path") or "",
             "camera_status": cw.status if cw else "stopped",
             "last_error": getattr(cw, "last_error", "") if cw else "",
+            "auth_note": getattr(cw, "auth_note", "") if cw else "",
             "read_fps": cw.read_fps if cw else 0.0,
             "ai_fps": cw.ai_fps if cw else 0.0,
             "active_boxes": len(cw.cached_boxes) if cw else 0,
@@ -257,6 +258,7 @@ def health(camera_id: Optional[str] = None):
         "status": "ok",
         "camera_status": w.status if w else "stopped",
         "last_error": getattr(w, "last_error", "") if w else "",
+        "auth_note": getattr(w, "auth_note", "") if w else "",
         "read_fps": w.read_fps if w else 0.0,
         "ai_fps": w.ai_fps if w else 0.0,
         "device": w.device if w else "cpu",
@@ -287,12 +289,33 @@ def switch_site(site_key: str):
     if not preset:
         raise HTTPException(status_code=404, detail="Unknown site preset")
     cur = load_config()
+    old_site = cur.get("active_site")
+    site_cams = dict(cur.get("site_cameras") or {})
+    if old_site and old_site != site_key and cur.get("cameras"):
+        site_cams[old_site] = cur["cameras"]
+
     for field in ("camera_name", "camera_ip", "rtsp_port", "rtsp_username", "rtsp_password", "rtsp_path", "rtsp_url_override"):
         cur[field] = preset[field]
     cur["active_site"] = site_key
-    if cur.get("cameras"):
-        for field in ("camera_name", "camera_ip", "rtsp_port", "rtsp_username", "rtsp_password", "rtsp_path", "rtsp_url_override"):
-            cur["cameras"][0][field] = preset[field]
+
+    restored = site_cams.get(site_key)
+    if isinstance(restored, list) and restored:
+        cur["cameras"] = restored
+    else:
+        cur["cameras"] = [
+            {
+                "camera_id": "CAM-01",
+                "camera_name": preset["camera_name"],
+                "camera_ip": preset["camera_ip"],
+                "rtsp_port": preset["rtsp_port"],
+                "rtsp_username": preset["rtsp_username"],
+                "rtsp_password": preset["rtsp_password"],
+                "rtsp_path": preset["rtsp_path"],
+                "rtsp_url_override": preset["rtsp_url_override"],
+            }
+        ]
+    site_cams[site_key] = cur["cameras"]
+    cur["site_cameras"] = site_cams
     saved = save_config(cur)
     for w in workers.values():
         w.last_error = ""
@@ -333,10 +356,18 @@ def update_config(payload: ConfigUpdate):
     if "required_ppe_items" in updates and updates["required_ppe_items"] is not None:
         updates["required_ppe_items"] = [i for i in updates["required_ppe_items"] if i in ALL_PPE_CLASSES]
     cur.update(updates)
+    if cur.get("camera_ip") == "10.20.10.74":
+        cur["active_site"] = "apml_goregaon"
+    elif cur.get("camera_ip") == "192.168.2.34":
+        cur["active_site"] = "prayagraj_office"
     if cur.get("cameras"):
         for field in ("camera_name", "camera_ip", "rtsp_port", "rtsp_username", "rtsp_password", "rtsp_path", "rtsp_url_override"):
             if field in updates:
                 cur["cameras"][0][field] = cur[field]
+    site_cams = dict(cur.get("site_cameras") or {})
+    if cur.get("active_site"):
+        site_cams[cur["active_site"]] = cur.get("cameras") or []
+    cur["site_cameras"] = site_cams
     saved = save_config(cur)
     _sync_workers(saved)
     return {

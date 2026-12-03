@@ -229,7 +229,7 @@
   </div>
 
   <!-- Camera Settings Modal -->
-  <div id="config-modal" class="hidden fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50">
+  <div id="config-modal" onclick="if(event.target===this)closeConfigModal()" class="hidden fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50">
     <div class="card w-full max-w-md p-5 space-y-3">
       <div class="flex items-center justify-between">
         <h3 class="text-sm font-bold text-white">Camera Configuration</h3>
@@ -452,7 +452,11 @@
     }
 
     function updateSiteButtons() {
-      const active = currentConfig.active_site || (currentConfig.camera_ip === '192.168.2.34' ? 'prayagraj_office' : 'apml_goregaon');
+      const curCam = cameraList.find((c) => c.camera_id === selectedCamId) || cameraList[0] || currentConfig;
+      const ip = curCam.camera_ip || currentConfig.camera_ip;
+      const active = ip === '10.20.10.74'
+        ? 'apml_goregaon'
+        : (ip === '192.168.2.34' ? 'prayagraj_office' : (currentConfig.active_site || 'apml_goregaon'));
       ['apml_goregaon', 'prayagraj_office'].forEach((k) => {
         const btn = document.getElementById(`site-${k}`);
         if (!btn) return;
@@ -466,7 +470,9 @@
       const res = await fetch(`/api/site/${siteKey}`, { method: 'POST' });
       const data = await res.json();
       if (!res.ok) return;
+      selectedCamId = null;
       await loadConfig();
+      setLiveMode('single');
       refreshHealth();
       const toast = document.getElementById('site-toast');
       document.getElementById('site-toast-text').textContent = `Switched to ${data.label} (${data.camera_ip}) • ${data.wifi_status}`;
@@ -562,8 +568,9 @@
           renderCameraSwitcher();
         }
         const errTxt = (h.camera_status !== 'online' && h.last_error) ? ` — ${h.last_error}` : '';
+        const authTxt = (h.camera_status === 'online' && h.auth_note) ? ` • ${h.auth_note}` : '';
         const curCam = cameraList.find((c) => c.camera_id === selectedCamId) || currentConfig;
-        document.getElementById('cam-subtitle').textContent = `Camera: ${curCam.camera_ip || '10.20.10.74'} • Status: ${h.camera_status.toUpperCase()}${errTxt}`;
+        document.getElementById('cam-subtitle').textContent = `Camera: ${curCam.camera_ip || '10.20.10.74'} • Status: ${h.camera_status.toUpperCase()}${authTxt}${errTxt}`;
         document.getElementById('live-fps').textContent = `FPS: ${h.read_fps} | AI: ${h.ai_fps}`;
         document.getElementById('stat-enrolled').textContent = h.enrolled_count;
         document.getElementById('stat-boxes').textContent = h.active_boxes;
@@ -671,7 +678,11 @@
     }
 
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && activeModalAlertId) closeAlertModal();
+      if (e.key === 'Escape') {
+        if (activeModalAlertId) closeAlertModal();
+        closeAddCamModal();
+        closeConfigModal();
+      }
     });
 
     async function ackAlert(id) { await fetch(`/api/alerts/${id}/ack`, { method: 'POST' }); loadAlerts(); }

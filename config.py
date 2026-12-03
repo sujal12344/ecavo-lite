@@ -52,6 +52,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "ai_fps": 6.0,
     "active_site": "apml_goregaon",
     "cameras": [],
+    "site_cameras": {},
 }
 
 SITE_PRESETS: Dict[str, Dict[str, Any]] = {
@@ -113,6 +114,10 @@ def load_config() -> Dict[str, Any]:
                     cfg["camera_name"] = DEFAULT_CONFIG["camera_name"]
                 if saved.get("rtsp_password") in ("", "Ecavo@123", "Admin@123"):
                     cfg["rtsp_password"] = DEFAULT_CONFIG["rtsp_password"]
+                if cfg.get("camera_ip") == "10.20.10.74":
+                    cfg["active_site"] = "apml_goregaon"
+                elif cfg.get("camera_ip") == "192.168.2.34":
+                    cfg["active_site"] = "prayagraj_office"
         except Exception:
             pass
     # Allow optional env override on first boot
