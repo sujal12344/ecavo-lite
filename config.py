@@ -39,11 +39,11 @@ ALL_PPE_CLASSES = ["helmet", "vest", "goggles", "mask", "gloves", "safety_shoe"]
 
 DEFAULT_CONFIG: Dict[str, Any] = {
     "camera_id": "CAM-01",
-    "camera_name": "Prayagraj Office Camera (192.168.2.34)",
-    "camera_ip": "192.168.2.34",
+    "camera_name": "Prayagraj Office NVR (192.168.10.252)",
+    "camera_ip": "192.168.10.252",
     "rtsp_port": 554,
     "rtsp_username": "admin",
-    "rtsp_password": "Admin@123",
+    "rtsp_password": "Ecavo@123",
     "rtsp_path": "/cam/realmonitor?channel=1&subtype=0",
     "rtsp_url_override": "",
     "ppe_enabled": True,
@@ -69,11 +69,11 @@ SITE_PRESETS: Dict[str, Dict[str, Any]] = {
     },
     "prayagraj_office": {
         "label": "Prayagraj Office",
-        "camera_name": "Prayagraj Office Camera (192.168.2.34)",
-        "camera_ip": "192.168.2.34",
+        "camera_name": "Prayagraj Office NVR (192.168.10.252)",
+        "camera_ip": "192.168.10.252",
         "rtsp_port": 554,
         "rtsp_username": "admin",
-        "rtsp_password": "Admin@123",
+        "rtsp_password": "Ecavo@123",
         "rtsp_path": "/cam/realmonitor?channel=1&subtype=0",
         "rtsp_url_override": "",
         "wifi_ssid": "Ecavo_Office_5G",
@@ -85,7 +85,7 @@ def build_rtsp_url(cfg: Dict[str, Any]) -> str:
     override = str(cfg.get("rtsp_url_override") or "").strip()
     if override:
         return override
-    ip = str(cfg.get("camera_ip") or "192.168.2.34").strip()
+    ip = str(cfg.get("camera_ip") or "192.168.10.252").strip()
     port = int(cfg.get("rtsp_port") or 554)
     user = str(cfg.get("rtsp_username") or "").strip()
     pwd = str(cfg.get("rtsp_password") or "").strip()
@@ -109,11 +109,15 @@ def load_config() -> Dict[str, Any]:
             saved = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
             if isinstance(saved, dict):
                 cfg.update(saved)
+                if saved.get("camera_ip") == "192.168.2.34":
+                    cfg["camera_ip"] = "192.168.10.252"
+                    cfg["camera_name"] = DEFAULT_CONFIG["camera_name"]
+                    cfg["rtsp_password"] = "Ecavo@123"
                 if not saved.get("rtsp_password"):
                     cfg["rtsp_password"] = DEFAULT_CONFIG["rtsp_password"]
                 if cfg.get("camera_ip") == "10.20.10.74":
                     cfg["active_site"] = "apml_goregaon"
-                elif cfg.get("camera_ip") == "192.168.2.34":
+                elif cfg.get("camera_ip") == "192.168.10.252":
                     cfg["active_site"] = "prayagraj_office"
         except Exception:
             pass

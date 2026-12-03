@@ -371,7 +371,7 @@ def update_config(payload: ConfigUpdate):
     cur.update(updates)
     if cur.get("camera_ip") == "10.20.10.74":
         cur["active_site"] = "apml_goregaon"
-    elif cur.get("camera_ip") == "192.168.2.34":
+    elif cur.get("camera_ip") in ("192.168.10.252", "192.168.2.34"):
         cur["active_site"] = "prayagraj_office"
     if cur.get("cameras"):
         for field in ("camera_name", "camera_ip", "rtsp_port", "rtsp_username", "rtsp_password", "rtsp_path", "rtsp_url_override"):
