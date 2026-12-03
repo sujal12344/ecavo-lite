@@ -93,6 +93,14 @@ class EcavoLiteTests(unittest.TestCase):
                 r_site = client.post("/api/site/prayagraj_office")
                 self.assertEqual(r_site.status_code, 200)
                 self.assertEqual(r_site.json()["camera_ip"], "192.168.2.34")
+                r_add = client.post("/api/cameras", json={"channels": [2, 4, 7]})
+                self.assertEqual(r_add.status_code, 200)
+                self.assertEqual(len(r_add.json()["added"]), 3)
+                r_ch = client.post("/api/cameras/CAM-01/channel/4")
+                self.assertEqual(r_ch.status_code, 200)
+                self.assertIn("channel=4", r_ch.json()["rtsp_path"])
+                r_del = client.delete(f"/api/cameras/{r_add.json()['added'][0]}")
+                self.assertEqual(r_del.status_code, 200)
 
 
 if __name__ == "__main__":

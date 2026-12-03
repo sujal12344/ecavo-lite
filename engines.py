@@ -505,23 +505,56 @@ class LitePPEEngine:
         cv2.putText(frame, label, (bx1 + 4, by2 - 3), cv2.FONT_HERSHEY_SIMPLEX, 0.40, (255, 255, 255), 1, cv2.LINE_AA)
 
 
-class SingleCameraWorker:
-    """Self-contained single-camera capture + PPE + Face Recognition worker."""
+class LitePersonEngine:
+    """Shared singleton YOLOv11 person detector so multiple cameras share one model in RAM."""
 
-    def __init__(self, cfg: Dict[str, Any]):
+    _instance: Optional["LitePersonEngine"] = None
+    _lock = threading.Lock()
+
+    def __init__(self) -> None:
         import torch
 
-        self.cfg = dict(cfg)
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
         person_path = resolve_model_path("yolo11s.pt")
         if not os.path.exists(person_path):
             raise FileNotFoundError(f"Person model not found at {person_path}")
-        self.person_model = YOLO(person_path)
+        self.model = YOLO(person_path)
         if self.device == "cuda":
             try:
-                self.person_model.to("cuda")
+                self.model.to("cuda")
             except Exception:
                 pass
+        self._infer_lock = threading.Lock()
+        logger.info(f"PersonEngine loaded on {self.device.upper()} from {person_path}")
+
+    @classmethod
+    def get_instance(cls) -> "LitePersonEngine":
+        with cls._lock:
+            if cls._instance is None:
+                cls._instance = cls()
+        return cls._instance
+
+    def predict_persons(self, frame: np.ndarray):
+        with self._infer_lock:
+            return self.model.predict(
+                frame,
+                device=self.device,
+                classes=[0],
+                conf=PERSON_TRACK_CONF,
+                iou=NMS_IOU_THRESHOLD,
+                imgsz=640,
+                verbose=False,
+            )[0]
+
+
+class SingleCameraWorker:
+    """Self-contained single-camera capture + PPE + Face Recognition worker."""
+
+    def __init__(self, cfg: Dict[str, Any]):
+        self.cfg = dict(cfg)
+        self.camera_id = str(self.cfg.get("camera_id") or "CAM-01")
+        self.person_engine = LitePersonEngine.get_instance()
+        self.device = self.person_engine.device
 
         self.face_engine = LiteFaceEngine.get_instance()
         self.ppe_engine = LitePPEEngine.get_instance()
@@ -753,15 +786,7 @@ class SingleCameraWorker:
         now = time.time()
         h, w = frame.shape[:2]
 
-        res = self.person_model.predict(
-            frame,
-            device=self.device,
-            classes=[0],
-            conf=PERSON_TRACK_CONF,
-            iou=NMS_IOU_THRESHOLD,
-            imgsz=640,
-            verbose=False,
-        )[0]
+        res = self.person_engine.predict_persons(frame)
 
         valid_boxes: List[Tuple[np.ndarray, int]] = []
         if res.boxes is not None:

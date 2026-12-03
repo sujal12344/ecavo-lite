@@ -46,14 +46,33 @@
   <main class="flex-1 p-4 max-w-7xl w-full mx-auto space-y-4">
     <!-- LIVE TAB -->
     <section id="view-live" class="grid grid-cols-1 lg:grid-cols-4 gap-4">
-      <div class="lg:col-span-3 card overflow-hidden">
-        <div class="px-3 py-2 border-b border-[#222a3a] flex items-center justify-between text-xs">
-          <span class="font-semibold text-slate-200" id="live-cam-title">Camera 192.168.2.34</span>
-          <span class="font-mono text-slate-400" id="live-fps">FPS: -- | AI: --</span>
+      <div class="lg:col-span-3 space-y-3">
+        <!-- Camera Switcher & Multi-Cam Controls -->
+        <div class="card p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div id="camera-pills" class="flex flex-wrap items-center gap-1.5"></div>
+          <div class="flex items-center gap-1.5">
+            <button onclick="setLiveMode('grid')" id="btn-grid-mode" class="px-2.5 py-1 rounded-md font-semibold bg-[#1a2130] hover:bg-[#253045] text-slate-200 cursor-pointer">Grid (All)</button>
+            <button onclick="openAddCamModal()" class="px-2.5 py-1 rounded-md font-semibold bg-blue-600 hover:bg-blue-500 text-white cursor-pointer">+ Add Camera / Channels</button>
+          </div>
         </div>
-        <div class="bg-black flex items-center justify-center min-h-[360px]">
-          <img id="mjpeg-img" src="/api/stream/mjpeg" alt="Live Camera Feed" class="w-full max-h-[72vh] object-contain" />
+
+        <!-- Focused Single Camera View -->
+        <div id="live-single-wrap" class="card overflow-hidden">
+          <div class="px-3 py-2 border-b border-[#222a3a] flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div class="flex items-center gap-2">
+              <span class="font-semibold text-slate-200" id="live-cam-title">Camera 10.20.10.74</span>
+              <span class="text-[11px] text-slate-400">Quick Ch:</span>
+              <div id="quick-ch-bar" class="flex flex-wrap items-center gap-1"></div>
+            </div>
+            <span class="font-mono text-slate-400" id="live-fps">FPS: -- | AI: --</span>
+          </div>
+          <div class="bg-black flex items-center justify-center min-h-[360px]">
+            <img id="mjpeg-img" src="/api/stream/mjpeg" alt="Live Camera Feed" class="w-full max-h-[72vh] object-contain" />
+          </div>
         </div>
+
+        <!-- Multi-Camera Grid View -->
+        <div id="live-grid-wrap" class="hidden grid grid-cols-1 md:grid-cols-2 gap-3"></div>
       </div>
 
       <div class="space-y-4">
@@ -162,6 +181,53 @@
     </div>
   </div>
 
+  <!-- Add Camera / Multi-Channel Modal -->
+  <div id="add-cam-modal" onclick="if(event.target===this)closeAddCamModal()" class="hidden fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-4">
+    <div class="card w-full max-w-lg p-5 space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="text-sm font-bold text-white">Add Cameras / NVR Channels</h3>
+        <button onclick="closeAddCamModal()" class="text-slate-400 hover:text-white cursor-pointer">✕</button>
+      </div>
+      <div class="space-y-3 text-xs">
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="block text-slate-400 mb-1">NVR / Camera IP</label>
+            <input id="add-ip" type="text" class="w-full bg-[#0b0e14] border border-[#2a3347] rounded px-3 py-2 text-white font-mono" />
+          </div>
+          <div>
+            <label class="block text-slate-400 mb-1">Name Prefix (optional)</label>
+            <input id="add-name" type="text" placeholder="e.g. APML Gate" class="w-full bg-[#0b0e14] border border-[#2a3347] rounded px-3 py-2 text-white" />
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="block text-slate-400 mb-1">Username</label>
+            <input id="add-user" type="text" class="w-full bg-[#0b0e14] border border-[#2a3347] rounded px-3 py-2 text-white" />
+          </div>
+          <div>
+            <label class="block text-slate-400 mb-1">Password</label>
+            <input id="add-pass" type="password" placeholder="Leave blank to reuse current" class="w-full bg-[#0b0e14] border border-[#2a3347] rounded px-3 py-2 text-white" />
+          </div>
+        </div>
+
+        <div class="p-3 rounded-lg bg-[#0f141e] border border-[#1f2738] space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="font-semibold text-slate-200">Quick Batch Add NVR Channels</span>
+            <span class="text-[11px] text-slate-400">Select multiple at once</span>
+          </div>
+          <div id="add-ch-checks" class="grid grid-cols-4 gap-2"></div>
+          <button onclick="submitAddChannels()" class="w-full py-2 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white font-semibold cursor-pointer">Add Selected Channels Simultaneously</button>
+        </div>
+
+        <div class="p-3 rounded-lg bg-[#0f141e] border border-[#1f2738] space-y-2">
+          <span class="font-semibold text-slate-200 block">Or Add Custom Single RTSP / Channel</span>
+          <input id="add-path" type="text" placeholder="/cam/realmonitor?channel=1&subtype=0" class="w-full bg-[#0b0e14] border border-[#2a3347] rounded px-3 py-2 text-white font-mono" />
+          <button onclick="submitAddSingleCamera()" class="w-full py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold cursor-pointer">Add Single Camera</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Camera Settings Modal -->
   <div id="config-modal" class="hidden fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50">
     <div class="card w-full max-w-md p-5 space-y-3">
@@ -204,6 +270,9 @@
 
   <script>
     let currentConfig = {};
+    let cameraList = [];
+    let selectedCamId = null;
+    let liveViewMode = 'single'; // 'single' | 'grid'
     let lastLoadedAlerts = [];
     let activeModalAlertId = null;
     let isAlertMaximized = false;
@@ -223,10 +292,163 @@
     async function loadConfig() {
       const res = await fetch('/api/config');
       currentConfig = await res.json();
-      document.getElementById('live-cam-title').textContent = currentConfig.camera_name || currentConfig.camera_ip;
+      cameraList = currentConfig.cameras || [];
+      if (!selectedCamId || !cameraList.some((c) => c.camera_id === selectedCamId)) {
+        selectedCamId = cameraList[0] ? cameraList[0].camera_id : 'CAM-01';
+      }
+      renderCameraSwitcher();
+      renderQuickChannelBar();
       updateToggleButtons();
       updateSiteButtons();
       renderPpeCheckboxes();
+    }
+
+    function renderCameraSwitcher() {
+      const pills = document.getElementById('camera-pills');
+      if (!pills) return;
+      pills.innerHTML = cameraList.map((c) => {
+        const isSel = liveViewMode === 'single' && c.camera_id === selectedCamId;
+        const dotColor = c.camera_status === 'online' ? 'bg-emerald-400' : (c.camera_status === 'offline' ? 'bg-rose-500' : 'bg-amber-400');
+        return `
+          <div class="inline-flex items-center rounded-md border ${isSel ? 'bg-blue-600 border-blue-500 text-white' : 'bg-[#1a2130] border-[#2a3347] text-slate-300'}">
+            <button onclick="focusCamera('${c.camera_id}')" class="px-2.5 py-1 font-semibold flex items-center gap-1.5 cursor-pointer">
+              <span class="w-2 h-2 rounded-full ${dotColor}"></span>
+              <span>${c.camera_name || c.camera_id}</span>
+            </button>
+            ${cameraList.length > 1 ? `<button onclick="removeCamera('${c.camera_id}')" title="Remove camera" class="pr-2 pl-1 text-[10px] opacity-75 hover:opacity-100 hover:text-rose-300 cursor-pointer">✕</button>` : ''}
+          </div>
+        `;
+      }).join('');
+
+      const gridBtn = document.getElementById('btn-grid-mode');
+      if (gridBtn) {
+        gridBtn.className = liveViewMode === 'grid'
+          ? 'px-2.5 py-1 rounded-md font-semibold bg-emerald-700 text-white cursor-pointer'
+          : 'px-2.5 py-1 rounded-md font-semibold bg-[#1a2130] hover:bg-[#253045] text-slate-200 cursor-pointer';
+      }
+    }
+
+    function renderQuickChannelBar() {
+      const bar = document.getElementById('quick-ch-bar');
+      if (!bar) return;
+      const curCam = cameraList.find((c) => c.camera_id === selectedCamId) || cameraList[0] || currentConfig;
+      const m = String(curCam.rtsp_path || '').match(/channel=(\d+)/);
+      const activeCh = m ? parseInt(m[1], 10) : 1;
+      document.getElementById('live-cam-title').textContent = curCam.camera_name || curCam.camera_ip || 'Camera';
+      bar.innerHTML = [1, 2, 3, 4, 5, 6, 7, 8].map((ch) => `
+        <button onclick="switchChannel(${ch})" class="px-1.5 py-0.5 rounded text-[11px] font-mono cursor-pointer ${ch === activeCh ? 'bg-blue-600 text-white font-bold' : 'bg-[#1a2130] hover:bg-[#2a3449] text-slate-300'}">${ch}</button>
+      `).join('');
+    }
+
+    function focusCamera(camId) {
+      selectedCamId = camId;
+      setLiveMode('single');
+    }
+
+    function setLiveMode(mode) {
+      liveViewMode = mode;
+      const singleWrap = document.getElementById('live-single-wrap');
+      const gridWrap = document.getElementById('live-grid-wrap');
+      if (mode === 'grid') {
+        singleWrap.classList.add('hidden');
+        gridWrap.classList.remove('hidden');
+        gridWrap.innerHTML = cameraList.map((c) => `
+          <div onclick="focusCamera('${c.camera_id}')" class="card overflow-hidden cursor-pointer hover:ring-2 hover:ring-blue-500 transition">
+            <div class="px-3 py-1.5 border-b border-[#222a3a] flex items-center justify-between text-xs">
+              <span class="font-semibold text-slate-200 truncate">${c.camera_name || c.camera_id}</span>
+              <span id="grid-fps-${c.camera_id}" class="font-mono text-[11px] text-slate-400">FPS: --</span>
+            </div>
+            <div class="bg-black flex items-center justify-center min-h-[200px]">
+              <img src="/api/cameras/${c.camera_id}/mjpeg" alt="${c.camera_id}" class="w-full max-h-[34vh] object-contain" />
+            </div>
+          </div>
+        `).join('');
+      } else {
+        gridWrap.classList.add('hidden');
+        gridWrap.innerHTML = '';
+        singleWrap.classList.remove('hidden');
+        const img = document.getElementById('mjpeg-img');
+        img.src = `/api/cameras/${encodeURIComponent(selectedCamId || 'CAM-01')}/mjpeg?t=${Date.now()}`;
+        renderQuickChannelBar();
+      }
+      renderCameraSwitcher();
+    }
+
+    async function switchChannel(ch) {
+      const camId = selectedCamId || 'CAM-01';
+      await fetch(`/api/cameras/${encodeURIComponent(camId)}/channel/${ch}`, { method: 'POST' });
+      await loadConfig();
+      if (liveViewMode === 'single') {
+        document.getElementById('mjpeg-img').src = `/api/cameras/${encodeURIComponent(camId)}/mjpeg?t=${Date.now()}`;
+      }
+      refreshHealth();
+    }
+
+    async function removeCamera(camId) {
+      const res = await fetch(`/api/cameras/${encodeURIComponent(camId)}`, { method: 'DELETE' });
+      if (!res.ok) return;
+      await loadConfig();
+      setLiveMode(liveViewMode);
+      refreshHealth();
+    }
+
+    function openAddCamModal() {
+      document.getElementById('add-ip').value = currentConfig.camera_ip || '10.20.10.74';
+      document.getElementById('add-name').value = '';
+      document.getElementById('add-user').value = currentConfig.rtsp_username || 'admin';
+      document.getElementById('add-pass').value = '';
+      document.getElementById('add-path').value = '/cam/realmonitor?channel=1&subtype=0';
+      document.getElementById('add-ch-checks').innerHTML = [1, 2, 3, 4, 5, 6, 7, 8].map((ch) => `
+        <label class="flex items-center gap-2 p-2 rounded bg-[#0b0e14] border border-[#2a3347] cursor-pointer">
+          <input type="checkbox" class="add-ch-box accent-blue-500" value="${ch}" ${ch <= 4 ? 'checked' : ''} />
+          <span>Ch ${ch}</span>
+        </label>
+      `).join('');
+      document.getElementById('add-cam-modal').classList.remove('hidden');
+    }
+
+    function closeAddCamModal() {
+      document.getElementById('add-cam-modal').classList.add('hidden');
+    }
+
+    async function submitAddChannels() {
+      const channels = Array.from(document.querySelectorAll('.add-ch-box:checked')).map((el) => parseInt(el.value, 10));
+      if (!channels.length) return;
+      const payload = {
+        camera_ip: document.getElementById('add-ip').value.trim(),
+        camera_name: document.getElementById('add-name').value.trim() || null,
+        rtsp_username: document.getElementById('add-user').value.trim(),
+        rtsp_password: document.getElementById('add-pass').value || null,
+        channels,
+      };
+      await fetch('/api/cameras', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      closeAddCamModal();
+      await loadConfig();
+      setLiveMode('grid');
+      refreshHealth();
+    }
+
+    async function submitAddSingleCamera() {
+      const payload = {
+        camera_ip: document.getElementById('add-ip').value.trim(),
+        camera_name: document.getElementById('add-name').value.trim() || null,
+        rtsp_username: document.getElementById('add-user').value.trim(),
+        rtsp_password: document.getElementById('add-pass').value || null,
+        rtsp_path: document.getElementById('add-path').value.trim(),
+      };
+      await fetch('/api/cameras', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      closeAddCamModal();
+      await loadConfig();
+      setLiveMode('grid');
+      refreshHealth();
     }
 
     function updateSiteButtons() {
@@ -327,10 +549,21 @@
 
     async function refreshHealth() {
       try {
-        const res = await fetch('/api/health');
+        const q = selectedCamId ? `?camera_id=${encodeURIComponent(selectedCamId)}` : '';
+        const res = await fetch(`/api/health${q}`);
         const h = await res.json();
+        if (Array.isArray(h.cameras) && h.cameras.length) {
+          h.cameras.forEach((hc) => {
+            const local = cameraList.find((c) => c.camera_id === hc.camera_id);
+            if (local) Object.assign(local, hc);
+            const gfps = document.getElementById(`grid-fps-${hc.camera_id}`);
+            if (gfps) gfps.textContent = `${hc.camera_status.toUpperCase()} | FPS: ${hc.read_fps}`;
+          });
+          renderCameraSwitcher();
+        }
         const errTxt = (h.camera_status !== 'online' && h.last_error) ? ` — ${h.last_error}` : '';
-        document.getElementById('cam-subtitle').textContent = `Camera: ${currentConfig.camera_ip || '192.168.2.34'} • Status: ${h.camera_status.toUpperCase()}${errTxt}`;
+        const curCam = cameraList.find((c) => c.camera_id === selectedCamId) || currentConfig;
+        document.getElementById('cam-subtitle').textContent = `Camera: ${curCam.camera_ip || '10.20.10.74'} • Status: ${h.camera_status.toUpperCase()}${errTxt}`;
         document.getElementById('live-fps').textContent = `FPS: ${h.read_fps} | AI: ${h.ai_fps}`;
         document.getElementById('stat-enrolled').textContent = h.enrolled_count;
         document.getElementById('stat-boxes').textContent = h.active_boxes;

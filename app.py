@@ -11,7 +11,7 @@ import subprocess
 import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 
 def _ensure_venv_and_deps() -> None:
@@ -121,12 +121,51 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(na
 logger = logging.getLogger("ecavo_lite")
 
 worker: Optional[SingleCameraWorker] = None
+workers: Dict[str, SingleCameraWorker] = {}
 
 
-def _get_worker() -> SingleCameraWorker:
-    if worker is None:
-        raise HTTPException(status_code=503, detail="AI worker not initialized")
-    return worker
+def _get_worker(camera_id: Optional[str] = None) -> SingleCameraWorker:
+    if camera_id and camera_id in workers:
+        return workers[camera_id]
+    if worker is not None:
+        return worker
+    if workers:
+        return next(iter(workers.values()))
+    raise HTTPException(status_code=503, detail="AI worker not initialized")
+
+
+def _merged_cam_cfg(global_cfg: dict, cam: dict) -> dict:
+    merged = dict(global_cfg)
+    merged.update(cam)
+    return merged
+
+
+def _sync_workers(cfg: dict) -> None:
+    global worker
+    if os.getenv("ECAVO_NO_AUTOSTART") == "1":
+        return
+    cams = cfg.get("cameras") or []
+    wanted_ids = [str(c.get("camera_id") or f"CAM-{i+1:02d}") for i, c in enumerate(cams)]
+
+    # Stop removed cameras
+    for cid in list(workers.keys()):
+        if cid not in wanted_ids:
+            workers.pop(cid).stop()
+
+    # Start or update active cameras
+    for i, cam in enumerate(cams):
+        cid = wanted_ids[i]
+        cam["camera_id"] = cid
+        merged = _merged_cam_cfg(cfg, cam)
+        if cid in workers:
+            workers[cid].update_config(merged)
+        else:
+            w = SingleCameraWorker(merged)
+            w.start()
+            workers[cid] = w
+            logger.info(f"Started camera {cid} ({_masked_rtsp_display(merged)})")
+
+    worker = workers.get(wanted_ids[0]) if wanted_ids else (next(iter(workers.values())) if workers else None)
 
 
 def _masked_rtsp_display(cfg: dict) -> str:
@@ -142,18 +181,16 @@ def _masked_rtsp_display(cfg: dict) -> str:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    global worker
     db.init_db()
     if os.getenv("ECAVO_NO_AUTOSTART") != "1":
         cfg = load_config()
-        worker = SingleCameraWorker(cfg)
-        worker.start()
-        logger.info(f"Ecavo Lite started for camera {cfg.get('camera_ip')} ({_masked_rtsp_display(cfg)})")
+        _sync_workers(cfg)
     try:
         yield
     finally:
-        if worker is not None:
-            worker.stop()
+        for w in list(workers.values()):
+            w.stop()
+        workers.clear()
 
 
 app = FastAPI(title="Ecavo Lite - PPE & Face AI", version="1.0.0", lifespan=lifespan)
@@ -178,6 +215,17 @@ class ConfigUpdate(BaseModel):
     ai_fps: Optional[float] = None
 
 
+class CameraCreate(BaseModel):
+    camera_name: Optional[str] = None
+    camera_ip: Optional[str] = None
+    rtsp_port: int = 554
+    rtsp_username: Optional[str] = None
+    rtsp_password: Optional[str] = None
+    rtsp_path: Optional[str] = None
+    rtsp_url_override: str = ""
+    channels: Optional[List[int]] = None
+
+
 @app.get("/")
 def serve_ui():
     index_path = STATIC_DIR / "index.html"
@@ -187,8 +235,24 @@ def serve_ui():
 
 
 @app.get("/api/health")
-def health():
-    w = worker
+def health(camera_id: Optional[str] = None):
+    w = workers.get(camera_id) if camera_id else (worker or (next(iter(workers.values())) if workers else None))
+    cfg = load_config()
+    cam_list = []
+    for c in cfg.get("cameras") or []:
+        cid = str(c.get("camera_id") or "")
+        cw = workers.get(cid)
+        cam_list.append({
+            "camera_id": cid,
+            "camera_name": c.get("camera_name") or cid,
+            "camera_ip": c.get("camera_ip") or "",
+            "rtsp_path": c.get("rtsp_path") or "",
+            "camera_status": cw.status if cw else "stopped",
+            "last_error": getattr(cw, "last_error", "") if cw else "",
+            "read_fps": cw.read_fps if cw else 0.0,
+            "ai_fps": cw.ai_fps if cw else 0.0,
+            "active_boxes": len(cw.cached_boxes) if cw else 0,
+        })
     return {
         "status": "ok",
         "camera_status": w.status if w else "stopped",
@@ -198,6 +262,7 @@ def health():
         "device": w.device if w else "cpu",
         "enrolled_count": len(db.list_enrolled_faces()),
         "active_boxes": len(w.cached_boxes) if w else 0,
+        "cameras": cam_list,
     }
 
 
@@ -225,10 +290,13 @@ def switch_site(site_key: str):
     for field in ("camera_name", "camera_ip", "rtsp_port", "rtsp_username", "rtsp_password", "rtsp_path", "rtsp_url_override"):
         cur[field] = preset[field]
     cur["active_site"] = site_key
+    if cur.get("cameras"):
+        for field in ("camera_name", "camera_ip", "rtsp_port", "rtsp_username", "rtsp_password", "rtsp_path", "rtsp_url_override"):
+            cur["cameras"][0][field] = preset[field]
     saved = save_config(cur)
-    if worker is not None:
-        worker.last_error = ""
-        worker.update_config(saved)
+    for w in workers.values():
+        w.last_error = ""
+    _sync_workers(saved)
 
     wifi_ssid = preset.get("wifi_ssid", "")
     wifi_status = "Wi-Fi switch skipped"
@@ -265,9 +333,12 @@ def update_config(payload: ConfigUpdate):
     if "required_ppe_items" in updates and updates["required_ppe_items"] is not None:
         updates["required_ppe_items"] = [i for i in updates["required_ppe_items"] if i in ALL_PPE_CLASSES]
     cur.update(updates)
+    if cur.get("cameras"):
+        for field in ("camera_name", "camera_ip", "rtsp_port", "rtsp_username", "rtsp_password", "rtsp_path", "rtsp_url_override"):
+            if field in updates:
+                cur["cameras"][0][field] = cur[field]
     saved = save_config(cur)
-    if worker is not None:
-        worker.update_config(saved)
+    _sync_workers(saved)
     return {
         **saved,
         "rtsp_password": "******" if saved.get("rtsp_password") else "",
@@ -275,25 +346,136 @@ def update_config(payload: ConfigUpdate):
     }
 
 
+@app.get("/api/cameras")
+def list_cameras():
+    cfg = load_config()
+    out = []
+    for c in cfg.get("cameras") or []:
+        cid = str(c.get("camera_id") or "")
+        cw = workers.get(cid)
+        out.append({
+            **c,
+            "rtsp_password": "******" if c.get("rtsp_password") else "",
+            "rtsp_url_display": _masked_rtsp_display(c),
+            "camera_status": cw.status if cw else "stopped",
+            "last_error": getattr(cw, "last_error", "") if cw else "",
+            "read_fps": cw.read_fps if cw else 0.0,
+            "ai_fps": cw.ai_fps if cw else 0.0,
+        })
+    return out
+
+
+@app.post("/api/cameras")
+def add_cameras(payload: CameraCreate):
+    cur = load_config()
+    cams = list(cur.get("cameras") or [])
+    existing_nums = [int(c["camera_id"].split("-")[1]) for c in cams if str(c.get("camera_id", "")).startswith("CAM-") and c["camera_id"].split("-")[1].isdigit()]
+    next_num = (max(existing_nums) if existing_nums else len(cams)) + 1
+
+    base_ip = (payload.camera_ip or cur.get("camera_ip") or "10.20.10.74").strip()
+    base_user = (payload.rtsp_username if payload.rtsp_username is not None else cur.get("rtsp_username") or "admin").strip()
+    base_pwd = payload.rtsp_password if (payload.rtsp_password and payload.rtsp_password != "******") else (cur.get("rtsp_password") or "")
+    channels = payload.channels or []
+
+    added = []
+    if channels:
+        for ch in channels:
+            cid = f"CAM-{next_num:02d}"
+            next_num += 1
+            cam_obj = {
+                "camera_id": cid,
+                "camera_name": f"{payload.camera_name or base_ip} (Ch {ch})",
+                "camera_ip": base_ip,
+                "rtsp_port": payload.rtsp_port,
+                "rtsp_username": base_user,
+                "rtsp_password": base_pwd,
+                "rtsp_path": f"/cam/realmonitor?channel={int(ch)}&subtype=0",
+                "rtsp_url_override": "",
+            }
+            cams.append(cam_obj)
+            added.append(cid)
+    else:
+        cid = f"CAM-{next_num:02d}"
+        cam_obj = {
+            "camera_id": cid,
+            "camera_name": (payload.camera_name or f"Camera {base_ip} ({cid})").strip(),
+            "camera_ip": base_ip,
+            "rtsp_port": payload.rtsp_port,
+            "rtsp_username": base_user,
+            "rtsp_password": base_pwd,
+            "rtsp_path": (payload.rtsp_path or "/cam/realmonitor?channel=1&subtype=0").strip(),
+            "rtsp_url_override": payload.rtsp_url_override.strip(),
+        }
+        cams.append(cam_obj)
+        added.append(cid)
+
+    cur["cameras"] = cams
+    saved = save_config(cur)
+    _sync_workers(saved)
+    return {"added": added, "total": len(cams)}
+
+
+@app.post("/api/cameras/{cam_id}/channel/{channel}")
+def switch_camera_channel(cam_id: str, channel: int):
+    cur = load_config()
+    cams = list(cur.get("cameras") or [])
+    target = next((c for c in cams if c.get("camera_id") == cam_id), None)
+    if not target:
+        raise HTTPException(status_code=404, detail="Camera not found")
+    target["rtsp_path"] = f"/cam/realmonitor?channel={int(channel)}&subtype=0"
+    base_name = str(target.get("camera_name") or target.get("camera_ip") or cam_id).split(" (Ch ")[0]
+    target["camera_name"] = f"{base_name} (Ch {int(channel)})"
+    if cams and cams[0].get("camera_id") == cam_id:
+        cur["rtsp_path"] = target["rtsp_path"]
+        cur["camera_name"] = target["camera_name"]
+    cur["cameras"] = cams
+    saved = save_config(cur)
+    if cam_id in workers:
+        workers[cam_id].last_error = ""
+    _sync_workers(saved)
+    return {"camera_id": cam_id, "channel": channel, "rtsp_path": target["rtsp_path"], "camera_name": target["camera_name"]}
+
+
+@app.delete("/api/cameras/{cam_id}")
+def delete_camera(cam_id: str):
+    cur = load_config()
+    cams = list(cur.get("cameras") or [])
+    if len(cams) <= 1:
+        raise HTTPException(status_code=400, detail="At least one camera must remain")
+    new_cams = [c for c in cams if c.get("camera_id") != cam_id]
+    if len(new_cams) == len(cams):
+        raise HTTPException(status_code=404, detail="Camera not found")
+    cur["cameras"] = new_cams
+    saved = save_config(cur)
+    _sync_workers(saved)
+    return {"deleted": cam_id, "total": len(new_cams)}
+
+
+async def _mjpeg_generator(w: SingleCameraWorker):
+    last_bytes = None
+    while True:
+        jpg = w.latest_jpeg
+        if jpg and jpg is not last_bytes:
+            last_bytes = jpg
+            yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + jpg + b"\r\n"
+        await asyncio.sleep(0.06)
+
+
+@app.get("/api/cameras/{cam_id}/mjpeg")
+async def stream_camera_mjpeg(cam_id: str):
+    w = _get_worker(cam_id)
+    return StreamingResponse(_mjpeg_generator(w), media_type="multipart/x-mixed-replace; boundary=frame")
+
+
 @app.get("/api/stream/mjpeg")
-async def stream_mjpeg():
-    w = _get_worker()
-
-    async def gen():
-        last_bytes = None
-        while True:
-            jpg = w.latest_jpeg
-            if jpg and jpg is not last_bytes:
-                last_bytes = jpg
-                yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + jpg + b"\r\n"
-            await asyncio.sleep(0.06)
-
-    return StreamingResponse(gen(), media_type="multipart/x-mixed-replace; boundary=frame")
+async def stream_mjpeg(camera_id: Optional[str] = None):
+    w = _get_worker(camera_id)
+    return StreamingResponse(_mjpeg_generator(w), media_type="multipart/x-mixed-replace; boundary=frame")
 
 
 @app.get("/api/stream/snapshot")
-def stream_snapshot():
-    w = _get_worker()
+def stream_snapshot(camera_id: Optional[str] = None):
+    w = _get_worker(camera_id)
     if not w.latest_jpeg:
         raise HTTPException(status_code=503, detail="No frame available yet")
     return Response(content=w.latest_jpeg, media_type="image/jpeg")
@@ -337,7 +519,8 @@ async def enroll_face(
         raise HTTPException(status_code=422, detail="No clear face detected in the image")
     embedding, crop = extracted
     rec = db.add_enrolled_face(name=name, role=role, department=department, embedding=embedding, thumbnail_frame=crop)
-    w.reload_gallery()
+    for cw in workers.values():
+        cw.reload_gallery()
     return rec
 
 
@@ -345,8 +528,8 @@ async def enroll_face(
 def remove_face(face_id: str):
     if not db.delete_enrolled_face(face_id):
         raise HTTPException(status_code=404, detail="Face not found")
-    if worker is not None:
-        worker.reload_gallery()
+    for cw in workers.values():
+        cw.reload_gallery()
     return {"deleted": face_id}
 
 

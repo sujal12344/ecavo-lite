@@ -51,6 +51,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "required_ppe_items": ["helmet", "vest", "goggles", "mask", "gloves", "safety_shoe"],
     "ai_fps": 6.0,
     "active_site": "apml_goregaon",
+    "cameras": [],
 }
 
 SITE_PRESETS: Dict[str, Dict[str, Any]] = {
@@ -118,6 +119,20 @@ def load_config() -> Dict[str, Any]:
     env_rtsp = os.getenv("ECAVO_RTSP_URL", "").strip()
     if env_rtsp and not cfg.get("rtsp_url_override"):
         cfg["rtsp_url_override"] = env_rtsp
+
+    if not isinstance(cfg.get("cameras"), list) or not cfg["cameras"]:
+        cfg["cameras"] = [
+            {
+                "camera_id": str(cfg.get("camera_id") or "CAM-01"),
+                "camera_name": str(cfg.get("camera_name") or "APML Goregaon Camera (10.20.10.74)"),
+                "camera_ip": str(cfg.get("camera_ip") or "10.20.10.74"),
+                "rtsp_port": int(cfg.get("rtsp_port") or 554),
+                "rtsp_username": str(cfg.get("rtsp_username") or "admin"),
+                "rtsp_password": str(cfg.get("rtsp_password") or ""),
+                "rtsp_path": str(cfg.get("rtsp_path") or "/cam/realmonitor?channel=1&subtype=0"),
+                "rtsp_url_override": str(cfg.get("rtsp_url_override") or ""),
+            }
+        ]
     return cfg
 
 
