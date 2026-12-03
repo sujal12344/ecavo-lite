@@ -283,6 +283,14 @@ def get_config():
     }
 
 
+def _save_site_cameras(cur: dict) -> None:
+    site = cur.get("active_site")
+    if site:
+        site_cams = dict(cur.get("site_cameras") or {})
+        site_cams[site] = list(cur.get("cameras") or [])
+        cur["site_cameras"] = site_cams
+
+
 @app.post("/api/site/{site_key}")
 def switch_site(site_key: str):
     preset = SITE_PRESETS.get(site_key)
@@ -299,6 +307,9 @@ def switch_site(site_key: str):
     cur["active_site"] = site_key
 
     restored = site_cams.get(site_key)
+    other_ips = {v["camera_ip"] for k, v in SITE_PRESETS.items() if k != site_key}
+    if isinstance(restored, list) and restored:
+        restored = [c for c in restored if c.get("camera_ip") not in other_ips]
     if isinstance(restored, list) and restored:
         cur["cameras"] = restored
     else:
@@ -441,6 +452,7 @@ def add_cameras(payload: CameraCreate):
         added.append(cid)
 
     cur["cameras"] = cams
+    _save_site_cameras(cur)
     saved = save_config(cur)
     _sync_workers(saved)
     return {"added": added, "total": len(cams)}
@@ -460,6 +472,7 @@ def switch_camera_channel(cam_id: str, channel: int):
         cur["rtsp_path"] = target["rtsp_path"]
         cur["camera_name"] = target["camera_name"]
     cur["cameras"] = cams
+    _save_site_cameras(cur)
     saved = save_config(cur)
     if cam_id in workers:
         workers[cam_id].last_error = ""
@@ -477,6 +490,7 @@ def delete_camera(cam_id: str):
     if len(new_cams) == len(cams):
         raise HTTPException(status_code=404, detail="Camera not found")
     cur["cameras"] = new_cams
+    _save_site_cameras(cur)
     saved = save_config(cur)
     _sync_workers(saved)
     return {"deleted": cam_id, "total": len(new_cams)}

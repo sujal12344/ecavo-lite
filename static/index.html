@@ -61,7 +61,7 @@
           <div class="px-3 py-2 border-b border-[#222a3a] flex flex-wrap items-center justify-between gap-2 text-xs">
             <div class="flex items-center gap-2">
               <span class="font-semibold text-slate-200" id="live-cam-title">Camera 10.20.10.74</span>
-              <span class="text-[11px] text-slate-400">Quick Ch:</span>
+              <span id="quick-ch-label" class="text-[11px] text-slate-400">Quick Ch:</span>
               <div id="quick-ch-bar" class="flex flex-wrap items-center gap-1"></div>
             </div>
             <span class="font-mono text-slate-400" id="live-fps">FPS: -- | AI: --</span>
@@ -330,11 +330,19 @@
 
     function renderQuickChannelBar() {
       const bar = document.getElementById('quick-ch-bar');
+      const lbl = document.getElementById('quick-ch-label');
       if (!bar) return;
       const curCam = cameraList.find((c) => c.camera_id === selectedCamId) || cameraList[0] || currentConfig;
       const m = String(curCam.rtsp_path || '').match(/channel=(\d+)/);
       const activeCh = m ? parseInt(m[1], 10) : 1;
       document.getElementById('live-cam-title').textContent = curCam.camera_name || curCam.camera_ip || 'Camera';
+      const showQuickCh = (curCam.camera_ip === '10.20.10.74') || cameraList.length > 1;
+      if (lbl) lbl.classList.toggle('hidden', !showQuickCh);
+      bar.classList.toggle('hidden', !showQuickCh);
+      if (!showQuickCh) {
+        bar.innerHTML = '';
+        return;
+      }
       bar.innerHTML = [1, 2, 3, 4, 5, 6, 7, 8].map((ch) => `
         <button onclick="switchChannel(${ch})" class="px-1.5 py-0.5 rounded text-[11px] font-mono cursor-pointer ${ch === activeCh ? 'bg-blue-600 text-white font-bold' : 'bg-[#1a2130] hover:bg-[#2a3449] text-slate-300'}">${ch}</button>
       `).join('');
