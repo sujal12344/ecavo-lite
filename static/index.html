@@ -33,7 +33,8 @@
       <button onclick="toggleSetting('face_enabled')" id="btn-face-toggle" class="px-3 py-1.5 rounded-lg font-semibold bg-emerald-700/80 text-white cursor-pointer">Face ID: ON</button>
       <div class="flex items-center bg-[#141a26] border border-[#2a3347] rounded-lg p-0.5" title="Quick switch site, Wi-Fi & credentials">
         <button onclick="switchSite('apml_goregaon')" id="site-apml_goregaon" class="px-2.5 py-1 rounded-md font-semibold text-slate-300 hover:text-white cursor-pointer">APML Goregaon</button>
-        <button onclick="switchSite('prayagraj_office')" id="site-prayagraj_office" class="px-2.5 py-1 rounded-md font-semibold text-slate-300 hover:text-white cursor-pointer">Prayagraj</button>
+        <button onclick="switchSite('prayagraj_office')" id="site-prayagraj_office" class="px-2.5 py-1 rounded-md font-semibold text-slate-300 hover:text-white cursor-pointer">Prayagraj (.200)</button>
+        <button onclick="switchSite('prayagraj_hikvision')" id="site-prayagraj_hikvision" class="px-2.5 py-1 rounded-md font-semibold text-slate-300 hover:text-white cursor-pointer">Prayagraj (.201)</button>
       </div>
       <button onclick="openConfigModal()" class="px-3 py-1.5 rounded-lg font-semibold bg-[#1e2636] hover:bg-[#2a3449] text-slate-200 cursor-pointer">Camera Settings</button>
     </div>
@@ -212,12 +213,12 @@
         </div>
 
         <div class="p-3 rounded-lg bg-[#0f141e] border border-[#1f2738] space-y-2">
-          <div class="flex items-center justify-between">
-            <span class="font-semibold text-slate-200">Quick Batch Add NVR Channels</span>
-            <span class="text-[11px] text-slate-400">Select multiple at once</span>
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-semibold text-slate-200">Discovered NVR Cameras (<span id="add-ch-count">0</span>)</span>
+            <button onclick="discoverInModal()" id="btn-modal-discover" class="px-2 py-1 rounded bg-sky-700 hover:bg-sky-600 text-white text-[11px] font-semibold cursor-pointer">Discover All Cameras</button>
           </div>
-          <div id="add-ch-checks" class="grid grid-cols-4 gap-2"></div>
-          <button onclick="submitAddChannels()" class="w-full py-2 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white font-semibold cursor-pointer">Add Selected Channels Simultaneously</button>
+          <div id="add-ch-checks" class="grid grid-cols-2 gap-1.5 max-h-48 overflow-y-auto pr-1"></div>
+          <button onclick="submitAddChannels()" class="w-full py-2 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white font-semibold cursor-pointer">Add Selected Cameras (Substream)</button>
         </div>
 
         <div class="p-3 rounded-lg bg-[#0f141e] border border-[#1f2738] space-y-2">
@@ -274,6 +275,8 @@
     let cameraList = [];
     let selectedCamId = null;
     let liveViewMode = 'single'; // 'single' | 'grid'
+    let gridPage = 0;
+    let discoveredByIp = {}; // { ip: { brand, channels: [...] } }
     let lastLoadedAlerts = [];
     let activeModalAlertId = null;
     let isAlertMaximized = false;
@@ -302,6 +305,26 @@
       updateToggleButtons();
       updateSiteButtons();
       renderPpeCheckboxes();
+      const curCam = cameraList.find((c) => c.camera_id === selectedCamId) || cameraList[0];
+      if (curCam && curCam.camera_ip && !discoveredByIp[curCam.camera_ip]) {
+        discoverNvr(curCam.camera_ip).then(() => renderQuickChannelBar());
+      }
+    }
+
+    async function discoverNvr(ip, username = '', password = '') {
+      try {
+        const q = new URLSearchParams({ ip: ip || '' });
+        if (username) q.set('username', username);
+        if (password) q.set('password', password);
+        const res = await fetch(`/api/nvr/discover?${q.toString()}`);
+        if (!res.ok) return null;
+        const data = await res.json();
+        if (data && Array.isArray(data.channels) && data.channels.length) {
+          discoveredByIp[ip] = data;
+          return data;
+        }
+      } catch {}
+      return null;
     }
 
     function renderCameraSwitcher() {
@@ -334,24 +357,60 @@
       const lbl = document.getElementById('quick-ch-label');
       if (!bar) return;
       const curCam = cameraList.find((c) => c.camera_id === selectedCamId) || cameraList[0] || currentConfig;
-      const m = String(curCam.rtsp_path || '').match(/channel=(\d+)/);
-      const activeCh = m ? parseInt(m[1], 10) : 1;
+      const rpath = String(curCam.rtsp_path || '');
+      let activeCh = 1;
+      const mCp = rpath.match(/channel=(\d+)/);
+      const mHk = rpath.match(/Streaming\/Channels\/(\d+)/);
+      if (mCp) activeCh = parseInt(mCp[1], 10);
+      else if (mHk) activeCh = Math.max(1, Math.floor(parseInt(mHk[1], 10) / 100));
+
       document.getElementById('live-cam-title').textContent = curCam.camera_name || curCam.camera_ip || 'Camera';
-      const showQuickCh = (curCam.camera_ip === '10.20.10.74' || curCam.camera_ip === '192.168.2.200' || curCam.camera_ip === '192.168.10.252') || cameraList.length > 1;
-      if (lbl) lbl.classList.toggle('hidden', !showQuickCh);
-      bar.classList.toggle('hidden', !showQuickCh);
-      if (!showQuickCh) {
-        bar.innerHTML = '';
-        return;
+      const disc = discoveredByIp[curCam.camera_ip];
+      const channels = (disc && disc.channels) ? disc.channels : [];
+      if (lbl) lbl.classList.toggle('hidden', false);
+      bar.classList.toggle('hidden', false);
+
+      if (channels.length) {
+        bar.innerHTML = `
+          <select onchange="switchDiscoveredChannel(this.value)" class="bg-[#1a2130] border border-[#2a3347] rounded px-2 py-0.5 text-[11px] text-white max-w-[240px]">
+            ${channels.map((ch) => `<option value="${ch.channel}" ${ch.channel === activeCh ? 'selected' : ''}>Ch ${ch.channel}: ${ch.name}</option>`).join('')}
+          </select>
+          <span class="text-[10px] text-emerald-400 font-mono">${channels.length} cams</span>
+        `;
+      } else {
+        bar.innerHTML = `
+          <input id="manual-ch-input" type="number" min="1" max="128" value="${activeCh}" class="w-14 bg-[#1a2130] border border-[#2a3347] rounded px-1.5 py-0.5 text-[11px] text-white font-mono" />
+          <button onclick="switchChannel(parseInt(document.getElementById('manual-ch-input').value || '1', 10))" class="px-2 py-0.5 rounded bg-blue-600 hover:bg-blue-500 text-white text-[11px] cursor-pointer">Go</button>
+          <button onclick="discoverNvr('${curCam.camera_ip || ''}').then(() => renderQuickChannelBar())" class="px-2 py-0.5 rounded bg-[#1a2130] hover:bg-[#2a3449] text-slate-300 text-[11px] cursor-pointer" title="Fetch all camera names from NVR">Find All</button>
+        `;
       }
-      bar.innerHTML = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((ch) => `
-        <button onclick="switchChannel(${ch})" class="px-1.5 py-0.5 rounded text-[11px] font-mono cursor-pointer ${ch === activeCh ? 'bg-blue-600 text-white font-bold' : 'bg-[#1a2130] hover:bg-[#2a3449] text-slate-300'}">${ch}</button>
-      `).join('');
+    }
+
+    async function switchDiscoveredChannel(chStr) {
+      const chNum = parseInt(chStr, 10);
+      const curCam = cameraList.find((c) => c.camera_id === selectedCamId) || cameraList[0] || currentConfig;
+      const disc = discoveredByIp[curCam.camera_ip];
+      const item = disc && disc.channels ? disc.channels.find((x) => x.channel === chNum) : null;
+      const camId = selectedCamId || 'CAM-01';
+      const q = new URLSearchParams();
+      if (item && item.main_path) q.set('rtsp_path', item.main_path);
+      if (item && item.name) q.set('camera_name', `${item.name} (${curCam.camera_ip})`);
+      await fetch(`/api/cameras/${encodeURIComponent(camId)}/channel/${chNum}?${q.toString()}`, { method: 'POST' });
+      await loadConfig();
+      if (liveViewMode === 'single') {
+        document.getElementById('mjpeg-img').src = `/api/cameras/${encodeURIComponent(camId)}/mjpeg?t=${Date.now()}`;
+      }
+      refreshHealth();
     }
 
     function focusCamera(camId) {
       selectedCamId = camId;
       setLiveMode('single');
+    }
+
+    function setGridPage(p) {
+      gridPage = Math.max(0, p);
+      setLiveMode('grid');
     }
 
     function setLiveMode(mode) {
@@ -361,7 +420,21 @@
       if (mode === 'grid') {
         singleWrap.classList.add('hidden');
         gridWrap.classList.remove('hidden');
-        gridWrap.innerHTML = cameraList.map((c) => `
+        const perPage = 4;
+        const totalPages = Math.max(1, Math.ceil(cameraList.length / perPage));
+        if (gridPage >= totalPages) gridPage = totalPages - 1;
+        const slice = cameraList.slice(gridPage * perPage, (gridPage + 1) * perPage);
+        const pagerHtml = totalPages > 1 ? `
+          <div class="md:col-span-2 flex items-center justify-between text-xs bg-[#131822] border border-[#222a3a] rounded-lg px-3 py-1.5">
+            <span class="text-slate-400">Showing ${slice.length} of ${cameraList.length} cameras (4/page to prevent browser stream limit)</span>
+            <div class="flex items-center gap-2">
+              <button onclick="setGridPage(${gridPage - 1})" ${gridPage === 0 ? 'disabled' : ''} class="px-2 py-0.5 rounded bg-[#1a2130] text-slate-200 disabled:opacity-40 cursor-pointer">Prev</button>
+              <span class="font-mono text-slate-300">Page ${gridPage + 1}/${totalPages}</span>
+              <button onclick="setGridPage(${gridPage + 1})" ${gridPage + 1 >= totalPages ? 'disabled' : ''} class="px-2 py-0.5 rounded bg-[#1a2130] text-slate-200 disabled:opacity-40 cursor-pointer">Next</button>
+            </div>
+          </div>
+        ` : '';
+        gridWrap.innerHTML = pagerHtml + slice.map((c) => `
           <div onclick="focusCamera('${c.camera_id}')" class="card overflow-hidden cursor-pointer hover:ring-2 hover:ring-blue-500 transition">
             <div class="px-3 py-1.5 border-b border-[#222a3a] flex items-center justify-between text-xs">
               <span class="font-semibold text-slate-200 truncate">${c.camera_name || c.camera_id}</span>
@@ -444,19 +517,42 @@
       refreshHealth();
     }
 
-    function openAddCamModal() {
-      document.getElementById('add-ip').value = currentConfig.camera_ip || '10.20.10.74';
-      document.getElementById('add-name').value = '';
-      document.getElementById('add-user').value = currentConfig.rtsp_username || 'admin';
-      document.getElementById('add-pass').value = '';
-      document.getElementById('add-path').value = '/cam/realmonitor?channel=1&subtype=0';
-      document.getElementById('add-ch-checks').innerHTML = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((ch) => `
-        <label class="flex items-center gap-2 p-2 rounded bg-[#0b0e14] border border-[#2a3347] cursor-pointer">
-          <input type="checkbox" class="add-ch-box accent-blue-500" value="${ch}" ${ch <= 4 ? 'checked' : ''} />
-          <span>Ch ${ch}</span>
+    function renderModalChannels(ip) {
+      const disc = discoveredByIp[ip];
+      const channels = (disc && disc.channels && disc.channels.length)
+        ? disc.channels
+        : [1, 2, 3, 4].map((ch) => ({ channel: ch, name: `Channel ${ch}`, rtsp_path: ip === '192.168.2.201' ? `/Streaming/Channels/${ch}02` : `/cam/realmonitor?channel=${ch}&subtype=1` }));
+      document.getElementById('add-ch-count').textContent = disc && disc.channels ? disc.channels.length : 'manual';
+      document.getElementById('add-ch-checks').innerHTML = channels.map((c, idx) => `
+        <label class="flex items-center gap-2 p-1.5 rounded bg-[#0b0e14] border border-[#2a3347] cursor-pointer text-[11px]">
+          <input type="checkbox" class="add-ch-box accent-blue-500" data-ch="${c.channel}" data-name="${String(c.name).replace(/"/g, '&quot;')}" data-path="${c.rtsp_path}" ${idx < 4 ? 'checked' : ''} />
+          <span class="truncate">Ch ${c.channel}: ${c.name}</span>
         </label>
       `).join('');
+    }
+
+    async function discoverInModal() {
+      const btn = document.getElementById('btn-modal-discover');
+      const ip = document.getElementById('add-ip').value.trim();
+      const user = document.getElementById('add-user').value.trim();
+      const pwd = document.getElementById('add-pass').value;
+      if (btn) btn.textContent = 'Discovering...';
+      await discoverNvr(ip, user, pwd);
+      renderModalChannels(ip);
+      if (btn) btn.textContent = 'Discover All Cameras';
+    }
+
+    function openAddCamModal() {
+      const curCam = cameraList.find((c) => c.camera_id === selectedCamId) || cameraList[0] || currentConfig;
+      const ip = curCam.camera_ip || currentConfig.camera_ip || '192.168.2.200';
+      document.getElementById('add-ip').value = ip;
+      document.getElementById('add-name').value = '';
+      document.getElementById('add-user').value = curCam.rtsp_username || currentConfig.rtsp_username || 'admin';
+      document.getElementById('add-pass').value = '';
+      document.getElementById('add-path').value = ip === '192.168.2.201' ? '/Streaming/Channels/102' : '/cam/realmonitor?channel=1&subtype=1';
+      renderModalChannels(ip);
       document.getElementById('add-cam-modal').classList.remove('hidden');
+      if (!discoveredByIp[ip]) discoverInModal();
     }
 
     function closeAddCamModal() {
@@ -464,14 +560,18 @@
     }
 
     async function submitAddChannels() {
-      const channels = Array.from(document.querySelectorAll('.add-ch-box:checked')).map((el) => parseInt(el.value, 10));
-      if (!channels.length) return;
+      const channel_items = Array.from(document.querySelectorAll('.add-ch-box:checked')).map((el) => ({
+        channel: parseInt(el.dataset.ch, 10),
+        name: el.dataset.name,
+        rtsp_path: el.dataset.path,
+      }));
+      if (!channel_items.length) return;
       const payload = {
         camera_ip: document.getElementById('add-ip').value.trim(),
         camera_name: document.getElementById('add-name').value.trim() || null,
         rtsp_username: document.getElementById('add-user').value.trim(),
         rtsp_password: document.getElementById('add-pass').value || null,
-        channels,
+        channel_items,
       };
       await fetch('/api/cameras', {
         method: 'POST',
@@ -479,6 +579,7 @@
         body: JSON.stringify(payload),
       });
       closeAddCamModal();
+      gridPage = 0;
       await loadConfig();
       setLiveMode('grid');
       refreshHealth();
@@ -508,8 +609,10 @@
       const ip = curCam.camera_ip || currentConfig.camera_ip;
       const active = ip === '10.20.10.74'
         ? 'apml_goregaon'
-        : ((ip === '192.168.2.200' || ip === '192.168.10.252' || ip === '192.168.2.34') ? 'prayagraj_office' : (currentConfig.active_site || 'prayagraj_office'));
-      ['apml_goregaon', 'prayagraj_office'].forEach((k) => {
+        : (ip === '192.168.2.201'
+          ? 'prayagraj_hikvision'
+          : ((ip === '192.168.2.200' || ip === '192.168.10.252' || ip === '192.168.2.34') ? 'prayagraj_office' : (currentConfig.active_site || 'prayagraj_office')));
+      ['apml_goregaon', 'prayagraj_office', 'prayagraj_hikvision'].forEach((k) => {
         const btn = document.getElementById(`site-${k}`);
         if (!btn) return;
         btn.className = k === active

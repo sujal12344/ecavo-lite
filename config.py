@@ -68,13 +68,24 @@ SITE_PRESETS: Dict[str, Dict[str, Any]] = {
         "wifi_ssid": "APML-GOREGAON",
     },
     "prayagraj_office": {
-        "label": "Prayagraj Office",
-        "camera_name": "Prayagraj Office NVR (192.168.2.200)",
+        "label": "Prayagraj (.200)",
+        "camera_name": "Prayagraj CP Plus NVR (192.168.2.200)",
         "camera_ip": "192.168.2.200",
         "rtsp_port": 554,
         "rtsp_username": "admin",
         "rtsp_password": "Ecavo@123",
         "rtsp_path": "/cam/realmonitor?channel=1&subtype=0",
+        "rtsp_url_override": "",
+        "wifi_ssid": "Ecavo_Office_5G",
+    },
+    "prayagraj_hikvision": {
+        "label": "Prayagraj (.201)",
+        "camera_name": "Prayagraj Hikvision NVR (192.168.2.201)",
+        "camera_ip": "192.168.2.201",
+        "rtsp_port": 554,
+        "rtsp_username": "admin",
+        "rtsp_password": "Ecavo@123",
+        "rtsp_path": "/Streaming/Channels/102",
         "rtsp_url_override": "",
         "wifi_ssid": "Ecavo_Office_5G",
     },
@@ -117,6 +128,8 @@ def load_config() -> Dict[str, Any]:
                     cfg["rtsp_password"] = DEFAULT_CONFIG["rtsp_password"]
                 if cfg.get("camera_ip") == "10.20.10.74":
                     cfg["active_site"] = "apml_goregaon"
+                elif cfg.get("camera_ip") == "192.168.2.201":
+                    cfg["active_site"] = "prayagraj_hikvision"
                 elif cfg.get("camera_ip") in ("192.168.2.200", "192.168.10.252"):
                     cfg["active_site"] = "prayagraj_office"
         except Exception:

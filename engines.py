@@ -665,7 +665,7 @@ class SingleCameraWorker:
                 logger.warning(tcp_err)
                 return None
 
-        os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] = "rtsp_transport;tcp|fflags;nobuffer|flags;low_delay|stimeout;5000000"
+        os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] = "rtsp_transport;tcp|stimeout;5000000"
         cap = cv2.VideoCapture(src, cv2.CAP_FFMPEG) if isinstance(src, str) and src.startswith("rtsp") else cv2.VideoCapture(src)
         if cap is not None and cap.isOpened():
             cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
@@ -690,6 +690,13 @@ class SingleCameraWorker:
             paths = [cur_path]
             if "subtype=0" in cur_path:
                 paths.append(cur_path.replace("subtype=0", "subtype=1"))
+            elif "Streaming/Channels/" in cur_path:
+                if cur_path.endswith("01"):
+                    paths.append(cur_path[:-2] + "02")
+                elif cur_path.endswith("02"):
+                    paths.append(cur_path[:-2] + "01")
+            if parsed.hostname == "192.168.2.201" and "/Streaming/Channels/" not in cur_path:
+                paths.extend(["/Streaming/Channels/102", "/Streaming/Channels/101"])
 
             for try_path in paths:
                 for fb_pwd in pwds:

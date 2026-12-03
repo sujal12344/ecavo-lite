@@ -6,14 +6,16 @@ import asyncio
 import importlib.util
 import logging
 import os
+import re
 import shutil
 import socket
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 
 def _ensure_venv_and_deps() -> None:
@@ -226,6 +228,7 @@ class CameraCreate(BaseModel):
     rtsp_path: Optional[str] = None
     rtsp_url_override: str = ""
     channels: Optional[List[int]] = None
+    channel_items: Optional[List[Dict[str, Any]]] = None
 
 
 @app.get("/")
@@ -371,6 +374,8 @@ def update_config(payload: ConfigUpdate):
     cur.update(updates)
     if cur.get("camera_ip") == "10.20.10.74":
         cur["active_site"] = "apml_goregaon"
+    elif cur.get("camera_ip") == "192.168.2.201":
+        cur["active_site"] = "prayagraj_hikvision"
     elif cur.get("camera_ip") in ("192.168.2.200", "192.168.10.252", "192.168.2.34"):
         cur["active_site"] = "prayagraj_office"
     if cur.get("cameras"):
@@ -426,6 +431,84 @@ def scan_network_for_rtsp():
     return {"local_ip": local_ip, "subnet": f"{prefix}.0/24", "rtsp_hosts": sorted(found)}
 
 
+@app.get("/api/nvr/discover")
+def discover_nvr_channels(
+    ip: Optional[str] = None,
+    username: Optional[str] = None,
+    password: Optional[str] = None,
+):
+    """Dynamically fetch all camera channels & names from a CP Plus / Dahua or Hikvision NVR."""
+    import httpx
+
+    cur = load_config()
+    target_ip = (ip or cur.get("camera_ip") or "192.168.2.200").strip()
+    user = (username or cur.get("rtsp_username") or "admin").strip()
+    pwds = [p for p in (password if (password and password != "******") else None, cur.get("rtsp_password"), "Ecavo@123", "Admin@123", "Apml@#2027") if p]
+    pwds = list(dict.fromkeys(pwds))
+
+    with httpx.Client(verify=False, timeout=3.5) as client:
+        for pwd in pwds:
+            auth = httpx.DigestAuth(user, pwd)
+            # 1. Try CP Plus / Dahua ChannelTitle API
+            for scheme in ("http", "https"):
+                try:
+                    r = client.get(f"{scheme}://{target_ip}/cgi-bin/configManager.cgi?action=getConfig&name=ChannelTitle", auth=auth)
+                    if r.status_code == 200 and "ChannelTitle" in r.text:
+                        found: Dict[int, str] = {}
+                        for line in r.text.splitlines():
+                            m = re.match(r"table\.ChannelTitle\[(\d+)\]\.Name=(.*)", line.strip())
+                            if m:
+                                ch = int(m.group(1)) + 1
+                                name = m.group(2).strip() or f"Channel {ch}"
+                                found[ch] = name
+                        if found:
+                            channels = [
+                                {"channel": ch, "name": found[ch], "rtsp_path": f"/cam/realmonitor?channel={ch}&subtype=1", "main_path": f"/cam/realmonitor?channel={ch}&subtype=0"}
+                                for ch in sorted(found)
+                            ]
+                            return {"ip": target_ip, "brand": "cpplus", "channels": channels}
+                except Exception:
+                    pass
+
+            # 2. Try Hikvision ISAPI (InputProxy/channels then Streaming/channels)
+            for scheme in ("https", "http"):
+                for ep in ("/ISAPI/ContentMgmt/InputProxy/channels", "/ISAPI/Streaming/channels"):
+                    try:
+                        r = client.get(f"{scheme}://{target_ip}{ep}", auth=auth)
+                        if r.status_code == 200 and "<" in r.text:
+                            root = ET.fromstring(r.text)
+                            found_hk: Dict[int, str] = {}
+                            if "InputProxy" in ep:
+                                for node in root.iter():
+                                    if node.tag.endswith("InputProxyChannel"):
+                                        cid_el = next((c for c in node if c.tag.endswith("id")), None)
+                                        name_el = next((c for c in node if c.tag.endswith("name")), None)
+                                        if cid_el is not None and cid_el.text and cid_el.text.strip().isdigit():
+                                            ch = int(cid_el.text.strip())
+                                            found_hk[ch] = (name_el.text.strip() if (name_el is not None and name_el.text) else f"Channel {ch}")
+                            else:
+                                for node in root.iter():
+                                    if node.tag.endswith("StreamingChannel"):
+                                        cid_el = next((c for c in node if c.tag.endswith("id")), None)
+                                        name_el = next((c for c in node if c.tag.endswith("channelName")), None)
+                                        if cid_el is not None and cid_el.text and cid_el.text.strip().isdigit():
+                                            raw_id = int(cid_el.text.strip())
+                                            if raw_id % 100 in (1, 2):
+                                                ch = raw_id // 100
+                                                if ch > 0 and ch not in found_hk:
+                                                    found_hk[ch] = (name_el.text.strip() if (name_el is not None and name_el.text) else f"Channel {ch}")
+                            if found_hk:
+                                channels = [
+                                    {"channel": ch, "name": found_hk[ch], "rtsp_path": f"/Streaming/Channels/{ch}02", "main_path": f"/Streaming/Channels/{ch}01"}
+                                    for ch in sorted(found_hk)
+                                ]
+                                return {"ip": target_ip, "brand": "hikvision", "channels": channels}
+                    except Exception:
+                        pass
+
+    return {"ip": target_ip, "brand": "unknown", "channels": []}
+
+
 @app.get("/api/cameras")
 def list_cameras():
     cfg = load_config()
@@ -458,10 +541,31 @@ def add_cameras(payload: CameraCreate):
     channels = payload.channels or []
 
     added = []
-    if channels:
+    if payload.channel_items:
+        for item in payload.channel_items:
+            ch = int(item.get("channel") or 1)
+            cname = str(item.get("name") or f"Ch {ch}").strip()
+            rpath = str(item.get("rtsp_path") or f"/cam/realmonitor?channel={ch}&subtype=1").strip()
+            cid = f"CAM-{next_num:02d}"
+            next_num += 1
+            cam_obj = {
+                "camera_id": cid,
+                "camera_name": f"{cname} ({base_ip})",
+                "camera_ip": base_ip,
+                "rtsp_port": payload.rtsp_port,
+                "rtsp_username": base_user,
+                "rtsp_password": base_pwd,
+                "rtsp_path": rpath,
+                "rtsp_url_override": "",
+            }
+            cams.append(cam_obj)
+            added.append(cid)
+    elif channels:
+        is_hik = (base_ip == "192.168.2.201") or ("Streaming/Channels" in str(payload.rtsp_path or ""))
         for ch in channels:
             cid = f"CAM-{next_num:02d}"
             next_num += 1
+            rpath = f"/Streaming/Channels/{int(ch)}02" if is_hik else f"/cam/realmonitor?channel={int(ch)}&subtype=1"
             cam_obj = {
                 "camera_id": cid,
                 "camera_name": f"{payload.camera_name or base_ip} (Ch {ch})",
@@ -469,7 +573,7 @@ def add_cameras(payload: CameraCreate):
                 "rtsp_port": payload.rtsp_port,
                 "rtsp_username": base_user,
                 "rtsp_password": base_pwd,
-                "rtsp_path": f"/cam/realmonitor?channel={int(ch)}&subtype=1",
+                "rtsp_path": rpath,
                 "rtsp_url_override": "",
             }
             cams.append(cam_obj)
@@ -497,15 +601,25 @@ def add_cameras(payload: CameraCreate):
 
 
 @app.post("/api/cameras/{cam_id}/channel/{channel}")
-def switch_camera_channel(cam_id: str, channel: int):
+def switch_camera_channel(
+    cam_id: str,
+    channel: int,
+    rtsp_path: Optional[str] = None,
+    camera_name: Optional[str] = None,
+):
     cur = load_config()
     cams = list(cur.get("cameras") or [])
     target = next((c for c in cams if c.get("camera_id") == cam_id), None)
     if not target:
         raise HTTPException(status_code=404, detail="Camera not found")
-    target["rtsp_path"] = f"/cam/realmonitor?channel={int(channel)}&subtype=0"
-    base_name = str(target.get("camera_name") or target.get("camera_ip") or cam_id).split(" (Ch ")[0]
-    target["camera_name"] = f"{base_name} (Ch {int(channel)})"
+    cur_path = str(target.get("rtsp_path") or "")
+    is_hik = (target.get("camera_ip") == "192.168.2.201") or ("Streaming/Channels" in cur_path)
+    target["rtsp_path"] = rtsp_path or (f"/Streaming/Channels/{int(channel)}02" if is_hik else f"/cam/realmonitor?channel={int(channel)}&subtype=0")
+    if camera_name:
+        target["camera_name"] = camera_name
+    else:
+        base_name = str(target.get("camera_name") or target.get("camera_ip") or cam_id).split(" (Ch ")[0]
+        target["camera_name"] = f"{base_name} (Ch {int(channel)})"
     if cams and cams[0].get("camera_id") == cam_id:
         cur["rtsp_path"] = target["rtsp_path"]
         cur["camera_name"] = target["camera_name"]
