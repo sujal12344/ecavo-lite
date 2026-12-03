@@ -615,6 +615,16 @@ class SingleCameraWorker:
         new_url = build_rtsp_url(self.cfg)
         if old_url != new_url:
             self.status = "connecting"
+            self.last_error = ""
+            self.connected_password = ""
+            self.auth_note = ""
+            self.read_fps = 0.0
+            self.ai_fps = 0.0
+            self.cached_boxes = []
+            self.tracker = self._new_tracker()
+            with self._frame_lock:
+                self.latest_frame = None
+            self._emit_placeholder(f"Switching & connecting to {self.cfg.get('camera_name') or self.cfg.get('camera_ip')}...")
             self._restart_cap.set()
 
     def start(self) -> None:
@@ -703,17 +713,23 @@ class SingleCameraWorker:
         while self.is_running:
             if self._restart_cap.is_set():
                 self._restart_cap.clear()
+                with self._frame_lock:
+                    self.latest_frame = None
                 if cap is not None:
                     cap.release()
                     cap = None
 
             if cap is None:
                 self.status = "connecting"
+                with self._frame_lock:
+                    self.latest_frame = None
                 if not self.last_error:
-                    self._emit_placeholder("Connecting to camera " + str(self.cfg.get("camera_ip", "192.168.2.34")) + "...")
+                    self._emit_placeholder(f"Connecting to {self.cfg.get('camera_name') or self.cfg.get('camera_ip', '192.168.2.34')}...")
                 cap = self._open_capture()
                 if cap is None:
                     self.status = "offline"
+                    self.read_fps = 0.0
+                    self.ai_fps = 0.0
                     if self.last_error:
                         self._emit_placeholder(self.last_error)
                     time.sleep(3.0)
@@ -725,6 +741,9 @@ class SingleCameraWorker:
                 cap.release()
                 cap = None
                 self.status = "offline"
+                self.read_fps = 0.0
+                with self._frame_lock:
+                    self.latest_frame = None
                 self.last_error = "RTSP stream dropped or timed out while reading frames"
                 self._emit_placeholder(self.last_error)
                 time.sleep(1.5)
