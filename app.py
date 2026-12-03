@@ -377,6 +377,8 @@ def update_config(payload: ConfigUpdate):
         for field in ("camera_name", "camera_ip", "rtsp_port", "rtsp_username", "rtsp_password", "rtsp_path", "rtsp_url_override"):
             if field in updates:
                 cur["cameras"][0][field] = cur[field]
+        if "camera_ip" in updates and "camera_name" not in updates:
+            cur["cameras"][0]["camera_name"] = f"Camera ({cur['camera_ip']})"
     site_cams = dict(cur.get("site_cameras") or {})
     if cur.get("active_site"):
         site_cams[cur["active_site"]] = cur.get("cameras") or []
@@ -467,7 +469,7 @@ def add_cameras(payload: CameraCreate):
                 "rtsp_port": payload.rtsp_port,
                 "rtsp_username": base_user,
                 "rtsp_password": base_pwd,
-                "rtsp_path": f"/cam/realmonitor?channel={int(ch)}&subtype=0",
+                "rtsp_path": f"/cam/realmonitor?channel={int(ch)}&subtype=1",
                 "rtsp_url_override": "",
             }
             cams.append(cam_obj)

@@ -679,26 +679,36 @@ class SingleCameraWorker:
         if cap is not None:
             cap.release()
 
-        # Fallback password auto-probe for CP Plus / NVR when TCP is reachable
+        # Fallback password & substream (subtype=1) auto-probe for CP Plus / NVR
         if isinstance(src, str) and src.startswith("rtsp") and not str(self.cfg.get("rtsp_url_override") or "").strip():
             cur_pwd = str(self.cfg.get("rtsp_password") or "")
+            cur_path = str(self.cfg.get("rtsp_path") or "/cam/realmonitor?channel=1&subtype=0")
             user = str(self.cfg.get("rtsp_username") or "admin")
-            for fb_pwd in ("Admin@123", "Ecavo@123"):
-                if fb_pwd == cur_pwd:
-                    continue
-                fb_cfg = {**self.cfg, "rtsp_password": fb_pwd}
-                fb_src = build_rtsp_url(fb_cfg)
-                fb_cap = cv2.VideoCapture(fb_src, cv2.CAP_FFMPEG)
-                if fb_cap is not None and fb_cap.isOpened():
-                    fb_cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-                    self.cfg["rtsp_password"] = fb_pwd
-                    self.last_error = ""
-                    self.connected_password = fb_pwd
-                    self.auth_note = f"Auth: {user} / {fb_pwd}"
-                    logger.info(f"[{self.camera_id}] Connected using fallback password ({user} / {fb_pwd})")
-                    return fb_cap
-                if fb_cap is not None:
-                    fb_cap.release()
+            pwds = [p for p in (cur_pwd, "Ecavo@123", "Admin@123") if p]
+            # Deduplicate preserving order
+            pwds = list(dict.fromkeys(pwds))
+            paths = [cur_path]
+            if "subtype=0" in cur_path:
+                paths.append(cur_path.replace("subtype=0", "subtype=1"))
+
+            for try_path in paths:
+                for fb_pwd in pwds:
+                    if try_path == cur_path and fb_pwd == cur_pwd:
+                        continue
+                    fb_cfg = {**self.cfg, "rtsp_password": fb_pwd, "rtsp_path": try_path}
+                    fb_src = build_rtsp_url(fb_cfg)
+                    fb_cap = cv2.VideoCapture(fb_src, cv2.CAP_FFMPEG)
+                    if fb_cap is not None and fb_cap.isOpened():
+                        fb_cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+                        self.cfg["rtsp_password"] = fb_pwd
+                        self.cfg["rtsp_path"] = try_path
+                        self.last_error = ""
+                        self.connected_password = fb_pwd
+                        self.auth_note = f"Auth: {user} / {fb_pwd}"
+                        logger.info(f"[{self.camera_id}] Connected using ({user} / {fb_pwd}, {try_path})")
+                        return fb_cap
+                    if fb_cap is not None:
+                        fb_cap.release()
 
         if isinstance(src, str) and src.startswith("rtsp"):
             self.last_error = "TCP reachable, but RTSP failed (tried Admin@123 & Ecavo@123; check RTSP path or stream limit)"
@@ -732,7 +742,8 @@ class SingleCameraWorker:
                     self.ai_fps = 0.0
                     if self.last_error:
                         self._emit_placeholder(self.last_error)
-                    time.sleep(3.0)
+                    wait_s = 12.0 if "RTSP failed" in self.last_error else 4.0
+                    self._restart_cap.wait(timeout=wait_s)
                     continue
                 self.status = "online"
 
