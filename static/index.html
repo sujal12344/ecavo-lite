@@ -337,7 +337,7 @@
       const m = String(curCam.rtsp_path || '').match(/channel=(\d+)/);
       const activeCh = m ? parseInt(m[1], 10) : 1;
       document.getElementById('live-cam-title').textContent = curCam.camera_name || curCam.camera_ip || 'Camera';
-      const showQuickCh = (curCam.camera_ip === '10.20.10.74' || curCam.camera_ip === '192.168.10.252') || cameraList.length > 1;
+      const showQuickCh = (curCam.camera_ip === '10.20.10.74' || curCam.camera_ip === '192.168.2.200' || curCam.camera_ip === '192.168.10.252') || cameraList.length > 1;
       if (lbl) lbl.classList.toggle('hidden', !showQuickCh);
       bar.classList.toggle('hidden', !showQuickCh);
       if (!showQuickCh) {
@@ -508,7 +508,7 @@
       const ip = curCam.camera_ip || currentConfig.camera_ip;
       const active = ip === '10.20.10.74'
         ? 'apml_goregaon'
-        : ((ip === '192.168.10.252' || ip === '192.168.2.34') ? 'prayagraj_office' : (currentConfig.active_site || 'prayagraj_office'));
+        : ((ip === '192.168.2.200' || ip === '192.168.10.252' || ip === '192.168.2.34') ? 'prayagraj_office' : (currentConfig.active_site || 'prayagraj_office'));
       ['apml_goregaon', 'prayagraj_office'].forEach((k) => {
         const btn = document.getElementById(`site-${k}`);
         if (!btn) return;
@@ -602,6 +602,7 @@
       });
       currentConfig = await res.json();
       closeConfigModal();
+      await loadConfig();
       refreshHealth();
     }
 

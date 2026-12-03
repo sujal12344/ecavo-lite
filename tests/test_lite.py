@@ -36,13 +36,13 @@ class EcavoLiteTests(unittest.TestCase):
 
     def test_default_camera_ip_and_rtsp_builder(self):
         cfg = config.load_config()
-        self.assertEqual(cfg["camera_ip"], "192.168.10.252")
+        self.assertEqual(cfg["camera_ip"], "192.168.2.200")
         self.assertEqual(cfg["rtsp_username"], "admin")
         self.assertEqual(cfg["rtsp_password"], "Ecavo@123")
         default_url = config.build_rtsp_url(cfg)
-        self.assertEqual(default_url, "rtsp://admin:Ecavo%40123@192.168.10.252:554/cam/realmonitor?channel=1&subtype=0")
+        self.assertEqual(default_url, "rtsp://admin:Ecavo%40123@192.168.2.200:554/cam/realmonitor?channel=1&subtype=0")
         url = config.build_rtsp_url({**cfg, "rtsp_username": "admin", "rtsp_password": "secret"})
-        self.assertEqual(url, "rtsp://admin:secret@192.168.10.252:554/cam/realmonitor?channel=1&subtype=0")
+        self.assertEqual(url, "rtsp://admin:secret@192.168.2.200:554/cam/realmonitor?channel=1&subtype=0")
 
     def test_sqlite_alerts_and_faces_crud(self):
         crop = np.zeros((64, 64, 3), dtype=np.uint8)
@@ -83,7 +83,7 @@ class EcavoLiteTests(unittest.TestCase):
                 self.assertEqual(r_health.status_code, 200)
                 r_cfg = client.get("/api/config")
                 self.assertEqual(r_cfg.status_code, 200)
-                self.assertEqual(r_cfg.json()["camera_ip"], "192.168.10.252")
+                self.assertEqual(r_cfg.json()["camera_ip"], "192.168.2.200")
                 r_alerts = client.get("/api/alerts")
                 self.assertEqual(r_alerts.status_code, 200)
                 r_faces = client.get("/api/faces")
@@ -92,7 +92,7 @@ class EcavoLiteTests(unittest.TestCase):
                 self.assertEqual(r_ui.status_code, 200)
                 r_site = client.post("/api/site/prayagraj_office")
                 self.assertEqual(r_site.status_code, 200)
-                self.assertEqual(r_site.json()["camera_ip"], "192.168.10.252")
+                self.assertEqual(r_site.json()["camera_ip"], "192.168.2.200")
                 r_add = client.post("/api/cameras", json={"channels": [2, 4, 7]})
                 self.assertEqual(r_add.status_code, 200)
                 self.assertEqual(len(r_add.json()["added"]), 3)
