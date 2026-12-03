@@ -51,6 +51,7 @@
         <div class="card p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
           <div id="camera-pills" class="flex flex-wrap items-center gap-1.5"></div>
           <div class="flex items-center gap-1.5">
+            <button onclick="scanNetworkForCameras()" id="btn-scan-lan" class="px-2.5 py-1 rounded-md font-semibold bg-amber-700 hover:bg-amber-600 text-white cursor-pointer" title="Find active NVR / Camera IPs on this Wi-Fi">Scan LAN (554)</button>
             <button onclick="setLiveMode('grid')" id="btn-grid-mode" class="px-2.5 py-1 rounded-md font-semibold bg-[#1a2130] hover:bg-[#253045] text-slate-200 cursor-pointer">Grid (All)</button>
             <button onclick="openAddCamModal()" class="px-2.5 py-1 rounded-md font-semibold bg-blue-600 hover:bg-blue-500 text-white cursor-pointer">+ Add Camera / Channels</button>
           </div>
@@ -390,6 +391,49 @@
         document.getElementById('mjpeg-img').src = `/api/cameras/${encodeURIComponent(camId)}/mjpeg?t=${Date.now()}`;
       }
       refreshHealth();
+    }
+
+    async function scanNetworkForCameras() {
+      const btn = document.getElementById('btn-scan-lan');
+      const toast = document.getElementById('site-toast');
+      const toastTxt = document.getElementById('site-toast-text');
+      if (btn) btn.textContent = 'Scanning...';
+      toastTxt.textContent = 'Scanning local Wi-Fi subnet for RTSP (port 554) cameras / NVRs...';
+      toast.classList.remove('hidden');
+      try {
+        const res = await fetch('/api/network/scan');
+        const data = await res.json();
+        if (!data.rtsp_hosts || !data.rtsp_hosts.length) {
+          toastTxt.innerHTML = `PC IP: <strong>${data.local_ip || 'unknown'}</strong> (${data.subnet || 'no subnet'}) — <strong>0 RTSP hosts found on port 554</strong>. Check Wi-Fi client isolation or NVR LAN cable.`;
+        } else {
+          const btns = data.rtsp_hosts.map((ip) =>
+            `<button onclick="useScannedIp('${ip}')" class="ml-2 px-2 py-0.5 rounded bg-emerald-700 hover:bg-emerald-600 text-white font-mono cursor-pointer">Use ${ip}</button>`
+          ).join('');
+          toastTxt.innerHTML = `PC IP: <strong>${data.local_ip}</strong> • Found RTSP (554): ${btns}`;
+        }
+      } catch (e) {
+        toastTxt.textContent = 'Network scan failed.';
+      } finally {
+        if (btn) btn.textContent = 'Scan LAN (554)';
+      }
+    }
+
+    async function useScannedIp(ip) {
+      const res = await fetch('/api/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          camera_ip: ip,
+          camera_name: `Camera (${ip})`,
+          rtsp_url_override: '',
+        }),
+      });
+      if (res.ok) {
+        await loadConfig();
+        setLiveMode('single');
+        refreshHealth();
+        document.getElementById('site-toast').classList.add('hidden');
+      }
     }
 
     async function removeCamera(camId) {

@@ -7,8 +7,10 @@ import importlib.util
 import logging
 import os
 import shutil
+import socket
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -386,6 +388,40 @@ def update_config(payload: ConfigUpdate):
         "rtsp_password": "******" if saved.get("rtsp_password") else "",
         "rtsp_url_display": _masked_rtsp_display(saved),
     }
+
+
+@app.get("/api/network/scan")
+def scan_network_for_rtsp():
+    """Fast parallel TCP port 554 scan on the active /24 subnet to find NVR/camera IPs."""
+    local_ip = ""
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))
+        local_ip = s.getsockname()[0]
+        s.close()
+    except Exception:
+        try:
+            local_ip = socket.gethostbyname(socket.gethostname())
+        except Exception:
+            local_ip = ""
+
+    if not local_ip or "." not in local_ip or local_ip.startswith("127."):
+        return {"local_ip": local_ip, "subnet": "", "rtsp_hosts": []}
+
+    prefix = ".".join(local_ip.split(".")[:3])
+    candidates = [f"{prefix}.{i}" for i in range(1, 255)]
+
+    def _check(ip: str) -> Optional[str]:
+        try:
+            with socket.create_connection((ip, 554), timeout=0.45):
+                return ip
+        except Exception:
+            return None
+
+    with ThreadPoolExecutor(max_workers=64) as pool:
+        found = [ip for ip in pool.map(_check, candidates) if ip]
+
+    return {"local_ip": local_ip, "subnet": f"{prefix}.0/24", "rtsp_hosts": sorted(found)}
 
 
 @app.get("/api/cameras")

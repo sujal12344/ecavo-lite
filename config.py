@@ -76,7 +76,7 @@ SITE_PRESETS: Dict[str, Dict[str, Any]] = {
         "rtsp_password": "Admin@123",
         "rtsp_path": "/cam/realmonitor?channel=1&subtype=0",
         "rtsp_url_override": "",
-        "wifi_ssid": "ecavo-wifi",
+        "wifi_ssid": "Ecavo_Office_5G",
     },
 }
 
