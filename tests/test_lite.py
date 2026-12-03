@@ -36,13 +36,13 @@ class EcavoLiteTests(unittest.TestCase):
 
     def test_default_camera_ip_and_rtsp_builder(self):
         cfg = config.load_config()
-        self.assertEqual(cfg["camera_ip"], "10.20.10.74")
+        self.assertEqual(cfg["camera_ip"], "192.168.2.34")
         self.assertEqual(cfg["rtsp_username"], "admin")
-        self.assertEqual(cfg["rtsp_password"], "Apml@#2027")
+        self.assertEqual(cfg["rtsp_password"], "Admin@123")
         default_url = config.build_rtsp_url(cfg)
-        self.assertEqual(default_url, "rtsp://admin:Apml%40%232027@10.20.10.74:554/cam/realmonitor?channel=1&subtype=0")
+        self.assertEqual(default_url, "rtsp://admin:Admin%40123@192.168.2.34:554/cam/realmonitor?channel=1&subtype=0")
         url = config.build_rtsp_url({**cfg, "rtsp_username": "admin", "rtsp_password": "secret"})
-        self.assertEqual(url, "rtsp://admin:secret@10.20.10.74:554/cam/realmonitor?channel=1&subtype=0")
+        self.assertEqual(url, "rtsp://admin:secret@192.168.2.34:554/cam/realmonitor?channel=1&subtype=0")
 
     def test_sqlite_alerts_and_faces_crud(self):
         crop = np.zeros((64, 64, 3), dtype=np.uint8)
@@ -83,7 +83,7 @@ class EcavoLiteTests(unittest.TestCase):
                 self.assertEqual(r_health.status_code, 200)
                 r_cfg = client.get("/api/config")
                 self.assertEqual(r_cfg.status_code, 200)
-                self.assertEqual(r_cfg.json()["camera_ip"], "10.20.10.74")
+                self.assertEqual(r_cfg.json()["camera_ip"], "192.168.2.34")
                 r_alerts = client.get("/api/alerts")
                 self.assertEqual(r_alerts.status_code, 200)
                 r_faces = client.get("/api/faces")

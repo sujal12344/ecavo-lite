@@ -39,18 +39,18 @@ ALL_PPE_CLASSES = ["helmet", "vest", "goggles", "mask", "gloves", "safety_shoe"]
 
 DEFAULT_CONFIG: Dict[str, Any] = {
     "camera_id": "CAM-01",
-    "camera_name": "APML Goregaon Camera (10.20.10.74)",
-    "camera_ip": "10.20.10.74",
+    "camera_name": "Prayagraj Office Camera (192.168.2.34)",
+    "camera_ip": "192.168.2.34",
     "rtsp_port": 554,
     "rtsp_username": "admin",
-    "rtsp_password": "Apml@#2027",
+    "rtsp_password": "Admin@123",
     "rtsp_path": "/cam/realmonitor?channel=1&subtype=0",
     "rtsp_url_override": "",
     "ppe_enabled": True,
     "face_enabled": True,
     "required_ppe_items": ["helmet", "vest", "goggles", "mask", "gloves", "safety_shoe"],
     "ai_fps": 6.0,
-    "active_site": "apml_goregaon",
+    "active_site": "prayagraj_office",
     "cameras": [],
     "site_cameras": {},
 }
@@ -85,7 +85,7 @@ def build_rtsp_url(cfg: Dict[str, Any]) -> str:
     override = str(cfg.get("rtsp_url_override") or "").strip()
     if override:
         return override
-    ip = str(cfg.get("camera_ip") or "10.20.10.74").strip()
+    ip = str(cfg.get("camera_ip") or "192.168.2.34").strip()
     port = int(cfg.get("rtsp_port") or 554)
     user = str(cfg.get("rtsp_username") or "").strip()
     pwd = str(cfg.get("rtsp_password") or "").strip()
@@ -109,10 +109,7 @@ def load_config() -> Dict[str, Any]:
             saved = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
             if isinstance(saved, dict):
                 cfg.update(saved)
-                if saved.get("camera_ip") in ("", "192.168.2.34"):
-                    cfg["camera_ip"] = DEFAULT_CONFIG["camera_ip"]
-                    cfg["camera_name"] = DEFAULT_CONFIG["camera_name"]
-                if saved.get("rtsp_password") in ("", "Ecavo@123", "Admin@123"):
+                if not saved.get("rtsp_password"):
                     cfg["rtsp_password"] = DEFAULT_CONFIG["rtsp_password"]
                 if cfg.get("camera_ip") == "10.20.10.74":
                     cfg["active_site"] = "apml_goregaon"
