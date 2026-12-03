@@ -344,7 +344,7 @@
         bar.innerHTML = '';
         return;
       }
-      bar.innerHTML = [1, 2, 3, 4, 5, 6, 7, 8].map((ch) => `
+      bar.innerHTML = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((ch) => `
         <button onclick="switchChannel(${ch})" class="px-1.5 py-0.5 rounded text-[11px] font-mono cursor-pointer ${ch === activeCh ? 'bg-blue-600 text-white font-bold' : 'bg-[#1a2130] hover:bg-[#2a3449] text-slate-300'}">${ch}</button>
       `).join('');
     }
@@ -450,7 +450,7 @@
       document.getElementById('add-user').value = currentConfig.rtsp_username || 'admin';
       document.getElementById('add-pass').value = '';
       document.getElementById('add-path').value = '/cam/realmonitor?channel=1&subtype=0';
-      document.getElementById('add-ch-checks').innerHTML = [1, 2, 3, 4, 5, 6, 7, 8].map((ch) => `
+      document.getElementById('add-ch-checks').innerHTML = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((ch) => `
         <label class="flex items-center gap-2 p-2 rounded bg-[#0b0e14] border border-[#2a3347] cursor-pointer">
           <input type="checkbox" class="add-ch-box accent-blue-500" value="${ch}" ${ch <= 4 ? 'checked' : ''} />
           <span>Ch ${ch}</span>
