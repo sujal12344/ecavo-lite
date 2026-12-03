@@ -90,6 +90,9 @@ class EcavoLiteTests(unittest.TestCase):
                 self.assertEqual(r_faces.status_code, 200)
                 r_ui = client.get("/")
                 self.assertEqual(r_ui.status_code, 200)
+                r_site = client.post("/api/site/prayagraj_office")
+                self.assertEqual(r_site.status_code, 200)
+                self.assertEqual(r_site.json()["camera_ip"], "192.168.2.34")
 
 
 if __name__ == "__main__":

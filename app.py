@@ -114,7 +114,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 import db
-from config import ALL_PPE_CLASSES, BASE_DIR, SNAPSHOT_DIR, build_rtsp_url, load_config, save_config
+from config import ALL_PPE_CLASSES, BASE_DIR, SITE_PRESETS, SNAPSHOT_DIR, build_rtsp_url, load_config, save_config
 from engines import SingleCameraWorker
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
@@ -209,6 +209,49 @@ def get_config():
         "rtsp_password": "******" if cfg.get("rtsp_password") else "",
         "rtsp_url_display": _masked_rtsp_display(cfg),
         "all_ppe_classes": ALL_PPE_CLASSES,
+        "presets": {
+            k: {"label": v["label"], "camera_ip": v["camera_ip"], "wifi_ssid": v["wifi_ssid"]}
+            for k, v in SITE_PRESETS.items()
+        },
+    }
+
+
+@app.post("/api/site/{site_key}")
+def switch_site(site_key: str):
+    preset = SITE_PRESETS.get(site_key)
+    if not preset:
+        raise HTTPException(status_code=404, detail="Unknown site preset")
+    cur = load_config()
+    for field in ("camera_name", "camera_ip", "rtsp_port", "rtsp_username", "rtsp_password", "rtsp_path", "rtsp_url_override"):
+        cur[field] = preset[field]
+    cur["active_site"] = site_key
+    saved = save_config(cur)
+    if worker is not None:
+        worker.last_error = ""
+        worker.update_config(saved)
+
+    wifi_ssid = preset.get("wifi_ssid", "")
+    wifi_status = "Wi-Fi switch skipped"
+    if wifi_ssid and sys.platform == "win32" and os.getenv("ECAVO_NO_AUTOSTART") != "1":
+        try:
+            res = subprocess.run(
+                ["netsh", "wlan", "connect", f"name={wifi_ssid}"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            out = (res.stdout or res.stderr or "").strip()
+            wifi_status = out if out else f"Requested Wi-Fi: {wifi_ssid}"
+        except Exception as exc:
+            wifi_status = f"Wi-Fi switch unavailable: {exc}"
+
+    return {
+        "active_site": site_key,
+        "label": preset["label"],
+        "camera_ip": saved["camera_ip"],
+        "wifi_ssid": wifi_ssid,
+        "wifi_status": wifi_status,
+        "rtsp_url_display": _masked_rtsp_display(saved),
     }
 
 

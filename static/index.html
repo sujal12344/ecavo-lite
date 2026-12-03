@@ -31,9 +31,17 @@
       </button>
       <button onclick="toggleSetting('ppe_enabled')" id="btn-ppe-toggle" class="px-3 py-1.5 rounded-lg font-semibold bg-emerald-700/80 text-white cursor-pointer">PPE AI: ON</button>
       <button onclick="toggleSetting('face_enabled')" id="btn-face-toggle" class="px-3 py-1.5 rounded-lg font-semibold bg-emerald-700/80 text-white cursor-pointer">Face ID: ON</button>
+      <div class="flex items-center bg-[#141a26] border border-[#2a3347] rounded-lg p-0.5" title="Quick switch site, Wi-Fi & credentials">
+        <button onclick="switchSite('apml_goregaon')" id="site-apml_goregaon" class="px-2.5 py-1 rounded-md font-semibold text-slate-300 hover:text-white cursor-pointer">APML Goregaon</button>
+        <button onclick="switchSite('prayagraj_office')" id="site-prayagraj_office" class="px-2.5 py-1 rounded-md font-semibold text-slate-300 hover:text-white cursor-pointer">Prayagraj</button>
+      </div>
       <button onclick="openConfigModal()" class="px-3 py-1.5 rounded-lg font-semibold bg-[#1e2636] hover:bg-[#2a3449] text-slate-200 cursor-pointer">Camera Settings</button>
     </div>
   </header>
+  <div id="site-toast" class="hidden mx-4 mt-3 px-3 py-2 rounded-lg bg-sky-950/80 border border-sky-700/60 text-sky-200 text-xs flex items-center justify-between">
+    <span id="site-toast-text"></span>
+    <button onclick="this.parentElement.classList.add('hidden')" class="text-sky-300 hover:text-white ml-3 cursor-pointer">✕</button>
+  </div>
 
   <main class="flex-1 p-4 max-w-7xl w-full mx-auto space-y-4">
     <!-- LIVE TAB -->
@@ -124,6 +132,36 @@
     </section>
   </main>
 
+  <!-- Alert Snapshot Detail / Maximize Modal -->
+  <div id="alert-modal" onclick="if(event.target===this)closeAlertModal()" class="hidden fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4">
+    <div id="alert-modal-box" class="card w-full max-w-3xl p-4 space-y-3 flex flex-col max-h-[92vh] transition-all">
+      <div class="flex items-center justify-between gap-2 border-b border-[#222a3a] pb-2">
+        <div class="flex items-center gap-2">
+          <span id="am-type" class="px-2 py-0.5 rounded font-bold text-[10px] uppercase bg-amber-700 text-white">ALERT</span>
+          <span id="am-status" class="text-[10px] uppercase font-bold text-rose-400">ACTIVE</span>
+          <span id="am-time" class="text-xs text-slate-400 font-mono"></span>
+        </div>
+        <div class="flex items-center gap-2 text-xs">
+          <button onclick="toggleAlertMaximize()" id="am-max-btn" class="px-2.5 py-1 rounded bg-[#1e2636] hover:bg-[#2a3449] text-slate-200 cursor-pointer">Maximize</button>
+          <button onclick="closeAlertModal()" class="px-2.5 py-1 rounded bg-[#1e2636] hover:bg-rose-700 text-slate-200 cursor-pointer">✕</button>
+        </div>
+      </div>
+      <div class="bg-black rounded-lg overflow-hidden flex-1 flex items-center justify-center min-h-[240px]">
+        <img id="am-img" src="" alt="Alert Snapshot" class="max-h-[65vh] w-full object-contain" />
+      </div>
+      <div class="bg-[#0f141e] border border-[#1f2738] rounded-lg p-3 text-xs space-y-1.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <span class="text-slate-400">Camera: <strong id="am-camera" class="text-slate-200"></strong></span>
+          <div class="flex items-center gap-2">
+            <button id="am-ack-btn" onclick="ackAlertFromModal()" class="px-2.5 py-1 rounded bg-emerald-700 hover:bg-emerald-600 text-white cursor-pointer">Acknowledge</button>
+            <button id="am-del-btn" onclick="deleteAlertFromModal()" class="px-2.5 py-1 rounded bg-rose-900/70 hover:bg-rose-700 text-rose-100 cursor-pointer">Delete</button>
+          </div>
+        </div>
+        <p id="am-desc" class="text-slate-100 text-sm"></p>
+      </div>
+    </div>
+  </div>
+
   <!-- Camera Settings Modal -->
   <div id="config-modal" class="hidden fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50">
     <div class="card w-full max-w-md p-5 space-y-3">
@@ -166,6 +204,9 @@
 
   <script>
     let currentConfig = {};
+    let lastLoadedAlerts = [];
+    let activeModalAlertId = null;
+    let isAlertMaximized = false;
 
     function switchTab(name) {
       ['live', 'alerts', 'faces'].forEach((t) => {
@@ -184,7 +225,31 @@
       currentConfig = await res.json();
       document.getElementById('live-cam-title').textContent = currentConfig.camera_name || currentConfig.camera_ip;
       updateToggleButtons();
+      updateSiteButtons();
       renderPpeCheckboxes();
+    }
+
+    function updateSiteButtons() {
+      const active = currentConfig.active_site || (currentConfig.camera_ip === '192.168.2.34' ? 'prayagraj_office' : 'apml_goregaon');
+      ['apml_goregaon', 'prayagraj_office'].forEach((k) => {
+        const btn = document.getElementById(`site-${k}`);
+        if (!btn) return;
+        btn.className = k === active
+          ? 'px-2.5 py-1 rounded-md font-semibold bg-blue-600 text-white cursor-pointer'
+          : 'px-2.5 py-1 rounded-md font-semibold text-slate-300 hover:text-white cursor-pointer';
+      });
+    }
+
+    async function switchSite(siteKey) {
+      const res = await fetch(`/api/site/${siteKey}`, { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok) return;
+      await loadConfig();
+      refreshHealth();
+      const toast = document.getElementById('site-toast');
+      document.getElementById('site-toast-text').textContent = `Switched to ${data.label} (${data.camera_ip}) • ${data.wifi_status}`;
+      toast.classList.remove('hidden');
+      setTimeout(() => toast.classList.add('hidden'), 6000);
     }
 
     function updateToggleButtons() {
@@ -280,6 +345,7 @@
       const t = document.getElementById('alert-type-filter').value;
       const res = await fetch(`/api/alerts?alert_type=${encodeURIComponent(t)}&limit=100`);
       const items = await res.json();
+      lastLoadedAlerts = items;
       document.getElementById('alert-badge').textContent = items.filter((a) => a.status === 'active').length;
       const box = document.getElementById('alerts-list');
       if (!items.length) {
@@ -289,8 +355,8 @@
       box.innerHTML = items.map((a) => `
         <div class="card p-3 flex flex-wrap items-center justify-between gap-3 text-xs">
           <div class="flex items-center gap-3">
-            ${a.snapshot_path ? `<img src="${a.snapshot_path}" class="w-16 h-12 object-cover rounded border border-slate-700" />` : ''}
-            <div>
+            ${a.snapshot_path ? `<img src="${a.snapshot_path}" onclick="openAlertModal('${a.id}')" title="Click to maximize" class="w-16 h-12 object-cover rounded border border-slate-700 cursor-pointer hover:ring-2 hover:ring-blue-500 transition" />` : ''}
+            <div onclick="openAlertModal('${a.id}')" class="cursor-pointer">
               <div class="flex items-center gap-2">
                 <span class="px-2 py-0.5 rounded font-bold text-[10px] uppercase ${a.alert_type === 'ppe_violation' ? 'bg-amber-700 text-white' : a.alert_type === 'blacklist' ? 'bg-rose-700 text-white' : 'bg-sky-700 text-white'}">${a.alert_type.replace('_', ' ')}</span>
                 <span class="text-slate-400 font-mono">${new Date(a.created_at).toLocaleString()}</span>
@@ -300,12 +366,80 @@
             </div>
           </div>
           <div class="flex items-center gap-2">
+            <button onclick="openAlertModal('${a.id}')" class="px-2.5 py-1 rounded bg-[#1e2636] hover:bg-[#2a3449] text-slate-200 cursor-pointer">View</button>
             ${a.status === 'active' ? `<button onclick="ackAlert('${a.id}')" class="px-2.5 py-1 rounded bg-emerald-700 hover:bg-emerald-600 text-white cursor-pointer">Acknowledge</button>` : ''}
             <button onclick="deleteAlert('${a.id}')" class="px-2.5 py-1 rounded bg-rose-900/70 hover:bg-rose-700 text-rose-100 cursor-pointer">Delete</button>
           </div>
         </div>
       `).join('');
     }
+
+    function openAlertModal(id) {
+      const a = lastLoadedAlerts.find((x) => x.id === id);
+      if (!a) return;
+      activeModalAlertId = id;
+      isAlertMaximized = false;
+      applyAlertModalSize();
+      const typeEl = document.getElementById('am-type');
+      typeEl.textContent = a.alert_type.replace('_', ' ');
+      typeEl.className = `px-2 py-0.5 rounded font-bold text-[10px] uppercase ${a.alert_type === 'ppe_violation' ? 'bg-amber-700 text-white' : a.alert_type === 'blacklist' ? 'bg-rose-700 text-white' : 'bg-sky-700 text-white'}`;
+      const statusEl = document.getElementById('am-status');
+      statusEl.textContent = a.status;
+      statusEl.className = `text-[10px] uppercase font-bold ${a.status === 'active' ? 'text-rose-400' : 'text-emerald-400'}`;
+      document.getElementById('am-time').textContent = new Date(a.created_at).toLocaleString();
+      document.getElementById('am-camera').textContent = currentConfig.camera_name || a.camera_id || currentConfig.camera_ip;
+      document.getElementById('am-desc').textContent = a.description;
+      const img = document.getElementById('am-img');
+      img.src = a.snapshot_path || '';
+      img.classList.toggle('hidden', !a.snapshot_path);
+      document.getElementById('am-ack-btn').classList.toggle('hidden', a.status !== 'active');
+      document.getElementById('alert-modal').classList.remove('hidden');
+    }
+
+    function applyAlertModalSize() {
+      const modal = document.getElementById('alert-modal');
+      const box = document.getElementById('alert-modal-box');
+      const img = document.getElementById('am-img');
+      const btn = document.getElementById('am-max-btn');
+      if (isAlertMaximized) {
+        modal.classList.remove('p-4');
+        box.className = 'card w-screen h-screen max-w-none max-h-none rounded-none p-4 space-y-3 flex flex-col';
+        img.className = 'max-h-[78vh] w-full object-contain';
+        btn.textContent = 'Minimize';
+      } else {
+        modal.classList.add('p-4');
+        box.className = 'card w-full max-w-3xl p-4 space-y-3 flex flex-col max-h-[92vh] transition-all';
+        img.className = 'max-h-[60vh] w-full object-contain';
+        btn.textContent = 'Maximize';
+      }
+    }
+
+    function toggleAlertMaximize() {
+      isAlertMaximized = !isAlertMaximized;
+      applyAlertModalSize();
+    }
+
+    function closeAlertModal() {
+      document.getElementById('alert-modal').classList.add('hidden');
+      activeModalAlertId = null;
+    }
+
+    async function ackAlertFromModal() {
+      if (!activeModalAlertId) return;
+      await ackAlert(activeModalAlertId);
+      openAlertModal(activeModalAlertId);
+    }
+
+    async function deleteAlertFromModal() {
+      if (!activeModalAlertId) return;
+      const id = activeModalAlertId;
+      closeAlertModal();
+      await deleteAlert(id);
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && activeModalAlertId) closeAlertModal();
+    });
 
     async function ackAlert(id) { await fetch(`/api/alerts/${id}/ack`, { method: 'POST' }); loadAlerts(); }
     async function deleteAlert(id) { await fetch(`/api/alerts/${id}`, { method: 'DELETE' }); loadAlerts(); }

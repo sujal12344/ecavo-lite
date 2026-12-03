@@ -50,6 +50,32 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "face_enabled": True,
     "required_ppe_items": ["helmet", "vest", "goggles", "mask", "gloves", "safety_shoe"],
     "ai_fps": 6.0,
+    "active_site": "apml_goregaon",
+}
+
+SITE_PRESETS: Dict[str, Dict[str, Any]] = {
+    "apml_goregaon": {
+        "label": "APML Goregaon",
+        "camera_name": "APML Goregaon Camera (10.20.10.74)",
+        "camera_ip": "10.20.10.74",
+        "rtsp_port": 554,
+        "rtsp_username": "admin",
+        "rtsp_password": "Apml@#2027",
+        "rtsp_path": "/cam/realmonitor?channel=1&subtype=0",
+        "rtsp_url_override": "",
+        "wifi_ssid": "APML-GOREGAON",
+    },
+    "prayagraj_office": {
+        "label": "Prayagraj Office",
+        "camera_name": "Prayagraj Office Camera (192.168.2.34)",
+        "camera_ip": "192.168.2.34",
+        "rtsp_port": 554,
+        "rtsp_username": "admin",
+        "rtsp_password": "Admin@123",
+        "rtsp_path": "/cam/realmonitor?channel=1&subtype=0",
+        "rtsp_url_override": "",
+        "wifi_ssid": "ecavo-wifi",
+    },
 }
 
 
